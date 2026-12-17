@@ -1,0 +1,6 @@
+{
+  "name": "REBOUND: The Last Reflection",
+  "description": "A 2D dark-fantasy pixel-art bullet-hell boss rush where enemy projectiles are both your greatest threat and your deadliest weapon.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
