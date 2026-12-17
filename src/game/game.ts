@@ -10,6 +10,7 @@ import { InputState, Player, PLAYER_BALANCE } from './player';
 import { ProjectileManager } from './projectile';
 import { EffectsManager } from './effects';
 import { Boss } from './boss';
+import { TutorialSession } from './tutorial';
 import { circleCircleHit, pointSegmentDistSq } from './collision';
 import { processReflectionWindow, triggerUltimateRelease } from './reflection';
 import { soundEngine } from './audio';
@@ -29,6 +30,7 @@ export class GameEngine {
   private projectiles = new ProjectileManager();
   private effects = new EffectsManager();
   private boss: Boss;
+  private tutorial = new TutorialSession();
 
   private input: InputState = {
     up: false,
@@ -57,6 +59,7 @@ export class GameEngine {
 
   private currentBossId = 0;
   private isBossRush = true;
+  private isTutorial = false;
   private introTimer = 0;
   private introLandingTriggered = false;
   private elapsedTime = 0;
@@ -98,6 +101,7 @@ export class GameEngine {
   }
 
   startFight(bossId: number, isBossRush: boolean): void {
+    this.isTutorial = false;
     this.currentBossId = bossId;
     this.isBossRush = isBossRush;
     this.player.reset();
@@ -150,6 +154,42 @@ export class GameEngine {
     }
   }
 
+  startTutorial(): void {
+    this.isTutorial = true;
+    this.currentBossId = 3;
+    this.isBossRush = false;
+    this.player.reset();
+    this.projectiles.clear();
+    this.effects.clear();
+    this.tutorial.reset();
+
+    this.introTimer = 0;
+    this.introLandingTriggered = true;
+    this.elapsedTime = 0;
+    this.hitStopTimer = 0;
+    this.defeatSlowMoTimer = 0;
+    this.defeatSlowMoTriggered = false;
+    this.hitsTaken = 0;
+    this.reflections = 0;
+    this.justReflections = 0;
+    this.reflectedDamage = 0;
+    this.combo = 0;
+    this.maxCombo = 0;
+    this.fightEnded = false;
+    this.paused = false;
+    this.bannerText = null;
+    this.bannerTimer = 0;
+
+    this.effects.spawnShockwave(this.tutorial.x, this.tutorial.y, 46, '#5eead4', 0.45, 2);
+    soundEngine.startBgm(3);
+    this.pushHud();
+    if (!this.running) {
+      this.running = true;
+      this.lastTimestamp = performance.now();
+      this.rafId = requestAnimationFrame(this.loop);
+    }
+  }
+
   setPaused(paused: boolean): void {
     this.paused = paused;
     soundEngine.setBgmPaused(paused);
@@ -189,7 +229,9 @@ export class GameEngine {
       );
       if (res.activated) {
         this.hitStopTimer = Math.max(this.hitStopTimer, 0.055);
-        if (!this.boss.isDead) {
+        if (this.isTutorial) {
+          this.tutorial.onUltimateUsed(this.effects);
+        } else if (!this.boss.isDead) {
           this.boss.takeDamage(
             res.directDamage,
             res.directPosture,
@@ -258,6 +300,11 @@ export class GameEngine {
   };
 
   private update(dt: number): void {
+    if (this.fightEnded) {
+      this.effects.update(dt * 0.5);
+      return;
+    }
+
     this.totalTime += dt;
     this.effects.updateAmbient(dt, this.currentBossId, this.boss.phase);
 
@@ -301,6 +348,56 @@ export class GameEngine {
       this.effects.update(dt);
       this.hudThrottleTimer += dt;
       if (this.hudThrottleTimer >= 0.03 || this.introTimer === 0) {
+        this.hudThrottleTimer = 0;
+        this.pushHud();
+      }
+      return;
+    }
+
+    if (this.isTutorial) {
+      this.elapsedTime += dt;
+      if (this.hitStopTimer > 0) {
+        this.hitStopTimer = Math.max(0, this.hitStopTimer - dt);
+        this.effects.update(dt * 0.35);
+        return;
+      }
+
+      this.player.update(dt, this.input, this.projectiles, this.effects);
+      this.tutorial.update(dt, this.player, this.projectiles, this.effects);
+
+      const reflectOut = processReflectionWindow(
+        this.player,
+        this.tutorial.x,
+        this.tutorial.y,
+        this.projectiles,
+        this.effects,
+        this.combo,
+        this.options.screenShake
+      );
+      if (reflectOut.reflectedCount > 0) {
+        this.reflections += reflectOut.reflectedCount;
+        this.justReflections += reflectOut.justReflectedCount;
+        this.combo += reflectOut.reflectedCount;
+        this.maxCombo = Math.max(this.maxCombo, this.combo);
+        this.hitStopTimer = Math.max(
+          this.hitStopTimer,
+          reflectOut.justReflectedCount > 0 ? 0.045 : 0.025
+        );
+      }
+
+      this.projectiles.update(
+        dt,
+        this.player.x,
+        this.player.y,
+        this.tutorial.x,
+        this.tutorial.y,
+        this.effects
+      );
+      this.resolveTutorialCollisions();
+      this.effects.update(dt);
+
+      this.hudThrottleTimer += dt;
+      if (this.hudThrottleTimer >= 0.05) {
         this.hudThrottleTimer = 0;
         this.pushHud();
       }
@@ -631,11 +728,90 @@ export class GameEngine {
     }
   }
 
+  private resolveTutorialCollisions(): void {
+    const bulletsSnapshot = [...this.projectiles.bullets];
+    for (const b of bulletsSnapshot) {
+      if (!this.projectiles.bullets.includes(b)) continue;
+
+      if (b.owner === 'enemy') {
+        if (this.player.isDashing) {
+          if (
+            !b.evadedByDash &&
+            circleCircleHit(
+              this.player.x,
+              this.player.y,
+              PLAYER_BALANCE.hitboxRadius + 6,
+              b.x,
+              b.y,
+              b.radius
+            )
+          ) {
+            b.evadedByDash = true;
+            this.player.onDashEvade(this.effects);
+            if (!b.reflectable) {
+              this.tutorial.onBulletEvaded();
+            }
+          }
+        } else if (
+          !this.player.isInvulnerable &&
+          circleCircleHit(
+            this.player.x,
+            this.player.y,
+            PLAYER_BALANCE.hitboxRadius,
+            b.x,
+            b.y,
+            b.radius * 0.75
+          )
+        ) {
+          const idx = this.projectiles.bullets.indexOf(b);
+          if (idx !== -1) this.projectiles.bullets.splice(idx, 1);
+          if (this.player.takeDamage(this.effects, this.options.screenShake)) {
+            this.combo = 0;
+            if (this.player.hp <= 0) {
+              this.player.hp = this.player.maxHp;
+              this.effects.spawnText(this.player.x, this.player.y - 18, 'HP RECOVERED', '#5eead4');
+            }
+          }
+        }
+      } else if (
+        circleCircleHit(
+          this.tutorial.x,
+          this.tutorial.y,
+          this.tutorial.radius,
+          b.x,
+          b.y,
+          b.radius
+        )
+      ) {
+        const isRef = b.owner === 'reflected';
+        const idx = this.projectiles.bullets.indexOf(b);
+        if (idx !== -1) this.projectiles.bullets.splice(idx, 1);
+        this.effects.spawnDirectionalParticles(
+          b.x,
+          b.y,
+          b.vx,
+          b.vy,
+          1.2,
+          isRef ? 8 : 4,
+          isRef ? '#67e8f9' : '#22d3ee',
+          22,
+          72,
+          0.22,
+          2
+        );
+        if (isRef) {
+          this.effects.spawnStarFlash(b.x, b.y, 10, '#67e8f9', 0.22);
+        }
+        this.tutorial.onTurretHit(isRef, this.effects);
+      }
+    }
+  }
+
   private pushHud(): void {
     this.callbacks.onHudUpdate({
       playerHp: this.player.hp,
       playerMaxHp: this.player.maxHp,
-      energy: this.player.energy,
+      energy: Math.floor(this.player.energy),
       maxEnergy: this.player.maxEnergy,
       reflectCooldown: this.player.reflectCooldown,
       reflectMaxCooldown: PLAYER_BALANCE.reflectCooldown,
@@ -674,6 +850,9 @@ export class GameEngine {
       reflectedDamage: Math.round(this.reflectedDamage),
       hitsTaken: this.hitsTaken,
       bannerText: this.bannerText,
+      isTutorial: this.isTutorial,
+      tutorialStep: this.tutorial.step,
+      tutorialStepProgress: this.tutorial.progressText,
     });
   }
 
@@ -700,18 +879,22 @@ export class GameEngine {
     // 2. Floor Telegraphs & Hazards
     this.effects.renderUnderlay(ctx);
 
-    // 3. Boss (with entrance summon aura during intro)
-    const introProgress =
-      this.introTimer > 0 ? 1 - this.introTimer / GameEngine.INTRO_DURATION : 1;
-    if (this.introTimer > 0) {
-      ctx.save();
-      ctx.globalAlpha = Math.max(0, (1 - introProgress) * 0.36);
-      ctx.fillStyle = this.boss.config.accentColor;
-      const beamW = Math.max(2, Math.round(24 * (1 - introProgress)));
-      ctx.fillRect(Math.round(this.boss.x - beamW * 0.5), 30, beamW, Math.round(this.boss.y - 20));
-      ctx.restore();
+    // 3. Boss or Tutorial Turret
+    if (this.isTutorial) {
+      this.tutorial.render(ctx, this.sprites, this.totalTime);
+    } else {
+      const introProgress =
+        this.introTimer > 0 ? 1 - this.introTimer / GameEngine.INTRO_DURATION : 1;
+      if (this.introTimer > 0) {
+        ctx.save();
+        ctx.globalAlpha = Math.max(0, (1 - introProgress) * 0.36);
+        ctx.fillStyle = this.boss.config.accentColor;
+        const beamW = Math.max(2, Math.round(24 * (1 - introProgress)));
+        ctx.fillRect(Math.round(this.boss.x - beamW * 0.5), 30, beamW, Math.round(this.boss.y - 20));
+        ctx.restore();
+      }
+      this.boss.render(ctx, this.sprites, this.totalTime, introProgress);
     }
-    this.boss.render(ctx, this.sprites, this.totalTime, introProgress);
 
     // 4. Player
     this.player.render(ctx, this.sprites, this.input);

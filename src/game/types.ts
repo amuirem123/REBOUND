@@ -68,6 +68,9 @@ export interface HudSnapshot {
   reflectedDamage: number;
   hitsTaken: number;
   bannerText: string | null;
+  isTutorial: boolean;
+  tutorialStep: number; // 0: move, 1: shoot, 2: dash, 3: reflect, 4: ult, 5: complete
+  tutorialStepProgress: string;
 }
 
 export interface FightResult {

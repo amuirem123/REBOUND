@@ -63,6 +63,9 @@ const INITIAL_HUD: HudSnapshot = {
   reflectedDamage: 0,
   hitsTaken: 0,
   bannerText: null,
+  isTutorial: false,
+  tutorialStep: 0,
+  tutorialStepProgress: '0%',
 };
 
 export default function App() {
@@ -272,6 +275,23 @@ export default function App() {
     engineRef.current?.startFight(bossId, isBossRush);
   };
 
+  const startTutorial = () => {
+    soundEngine.unlock();
+    soundEngine.playUiClick();
+    soundEngine.playMirrorTransition();
+    rushStatsRef.current.active = false;
+    setShowBossSelect(false);
+    setShowRecords(false);
+    setShowOptions(false);
+    setResult(null);
+    setMirrorTransition((prev) => ({
+      id: (prev?.id ?? 0) + 1,
+      color: '#5eead4',
+    }));
+    setScreen('PLAYING');
+    engineRef.current?.startTutorial();
+  };
+
   const handleResume = () => {
     soundEngine.playUiClick();
     engineRef.current?.setPaused(false);
@@ -279,6 +299,10 @@ export default function App() {
   };
 
   const handleRestartCurrent = () => {
+    if (hud.isTutorial) {
+      startTutorial();
+      return;
+    }
     const activeId = result?.bossId ?? rushStatsRef.current.bossId;
     const isRush = result?.isBossRush ?? rushStatsRef.current.active;
     startBossFight(activeId, isRush, false);
@@ -344,6 +368,7 @@ export default function App() {
                   soundEngine.playUiClick();
                   setShowBossSelect(true);
                 }}
+                onStartTutorial={startTutorial}
                 onOpenRecords={() => {
                   soundEngine.unlock();
                   soundEngine.playUiClick();
@@ -359,7 +384,13 @@ export default function App() {
           )}
 
           {/* Active Gameplay Top HUD & Cut-In */}
-          {showCombatHud && <HudOverlay hud={hud} />}
+          {showCombatHud && (
+            <HudOverlay
+              hud={hud}
+              onStartRushFromTutorial={() => startBossFight(0, true, true)}
+              onExitTutorial={handleQuitToTitle}
+            />
+          )}
 
           {/* Ending Screen */}
           {screen === 'ENDING' && (
@@ -390,6 +421,7 @@ export default function App() {
         {screen === 'PAUSED' && (
           <PauseOverlay
             bossName={hud.bossName}
+            isTutorial={hud.isTutorial}
             onResume={handleResume}
             onRestart={handleRestartCurrent}
             onOpenOptions={() => {

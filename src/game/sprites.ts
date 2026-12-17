@@ -1775,11 +1775,113 @@ const BULLET_MATRICES: Record<string, { rows: string[]; palette: Palette }> = {
   },
 };
 
+// ============================================================
+// TUTORIAL MIRROR TURRET (24x24)
+// ============================================================
+const TURRET_PALETTE: Palette = {
+  O: '#05070e', // outline
+  S: '#334155', // stone body
+  s: '#1e293b', // stone shadow
+  h: '#64748b', // stone highlight
+  C: '#0891b2', // mirror crystal
+  c: '#67e8f9', // bright crystal
+  W: '#f0fdfa', // core glint
+  G: '#c8a66a', // brass trim
+  R: '#fb7185', // charge crimson
+};
+
+const TURRET_IDLE_0 = [
+  '..........OOOO..........',
+  '.........OcWWcO.........',
+  '........OcCCCCcO........',
+  '........OCcWWcCO........',
+  '.........OCccCO.........',
+  '......OOOOOGGOOOOO......',
+  '.....OhSSSSSSSSSShO.....',
+  '....OhSShGGGGGGhSShO....',
+  '....OShGOOOOOOOOGhSO....',
+  '....OShGOCCCCCCOGhSO....',
+  '....OShGOCcWWcCOGhSO....',
+  '....OShGOCcWWcCOGhSO....',
+  '....OShGOCCCCCCOGhSO....',
+  '....OShGOOOOOOOOGhSO....',
+  '....OhSSGGGGGGGGSShO....',
+  '.....OhSSssssssSShO.....',
+  '......OOSssssssSOO......',
+  '.....OhSSsGGGGsSShO.....',
+  '....OhSSSssssssSSShO....',
+  '....OSSSSssssssSSSSO....',
+  '...OsssssOOOOOOsssssO...',
+  '...OOOOOOOOOOOOOOOOOO...',
+  '........................',
+  '........................',
+];
+
+const TURRET_IDLE_1 = [
+  '........................',
+  '..........OOOO..........',
+  '.........OWccWO.........',
+  '........OCCWWCCO........',
+  '........OCcWWcCO........',
+  '......OOOOOGGOOOOO......',
+  '.....OhSSSSSSSSSShO.....',
+  '....OhSShGGGGGGhSShO....',
+  '....OShGOOOOOOOOGhSO....',
+  '....OShGOCcCCcCOGhSO....',
+  '....OShGOCWWWWCOGhSO....',
+  '....OShGOCWWWWCOGhSO....',
+  '....OShGOCcCCcCOGhSO....',
+  '....OShGOOOOOOOOGhSO....',
+  '....OhSSGGGGGGGGSShO....',
+  '.....OhSSssssssSShO.....',
+  '......OOSssssssSOO......',
+  '.....OhSSsGGGGsSShO.....',
+  '....OhSSSssssssSSShO....',
+  '....OSSSSssssssSSSSO....',
+  '...OsssssOOOOOOsssssO...',
+  '...OOOOOOOOOOOOOOOOOO...',
+  '........................',
+  '........................',
+];
+
+const TURRET_CHARGE = [
+  '..........OOOO..........',
+  '.........OWWWWc.........',
+  '........OWRRRRWO........',
+  '........OCWWWWCO........',
+  '.........OCccCO.........',
+  '......OOOOOGGOOOOO......',
+  '.....OhSSSSSSSSSShO.....',
+  '....OhSShGGGGGGhSShO....',
+  '....OShGOOOOOOOOGhSO....',
+  '....OShGORWWWWROGhSO....',
+  '....OShGORWWWWROGhSO....',
+  '....OShGORWWWWROGhSO....',
+  '....OShGORWWWWROGhSO....',
+  '....OShGOOOOOOOOGhSO....',
+  '....OhSSGGGGGGGGSShO....',
+  '.....OhSSssssssSShO.....',
+  '......OOSssssssSOO......',
+  '.....OhSSsGGGGsSShO.....',
+  '....OhSSSssssssSSShO....',
+  '....OSSSSssssssSSSSO....',
+  '...OsssssOOOOOOsssssO...',
+  '...OOOOOOOOOOOOOOOOOO...',
+  '........................',
+  '........................',
+];
+
 export interface BossSpriteSet {
   idle: HTMLCanvasElement[];
   windup: HTMLCanvasElement[];
   attack: HTMLCanvasElement[];
   groggy: HTMLCanvasElement[];
+  flash: HTMLCanvasElement;
+}
+
+export interface TurretSpriteSet {
+  idle: HTMLCanvasElement[];
+  charge: HTMLCanvasElement;
   flash: HTMLCanvasElement;
 }
 
@@ -1790,6 +1892,7 @@ export interface SpriteBank {
   playerReflect: HTMLCanvasElement[];
   playerDash: HTMLCanvasElement[];
   playerFlash: HTMLCanvasElement;
+  tutorialTurret: TurretSpriteSet;
   bosses: Record<number, BossSpriteSet>;
   bullets: Record<string, HTMLCanvasElement>;
   arenas: Record<number, HTMLCanvasElement>;
@@ -2563,6 +2666,14 @@ export function getSpriteBank(): SpriteBank {
       bakeMatrix(PLAYER_DASH_1, PLAYER_PALETTE),
     ],
     playerFlash: bakeMatrix(PLAYER_FRAME_0, PLAYER_PALETTE, true),
+    tutorialTurret: {
+      idle: [
+        bakeMatrix(TURRET_IDLE_0, TURRET_PALETTE),
+        bakeMatrix(TURRET_IDLE_1, TURRET_PALETTE),
+      ],
+      charge: bakeMatrix(TURRET_CHARGE, TURRET_PALETTE),
+      flash: bakeMatrix(TURRET_IDLE_0, TURRET_PALETTE, true),
+    },
     bosses: {
       0: {
         idle: [

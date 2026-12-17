@@ -6,6 +6,7 @@ import { formatTime } from './HudOverlay';
 
 interface PauseOverlayProps {
   bossName: string;
+  isTutorial?: boolean;
   onResume: () => void;
   onRestart: () => void;
   onOpenOptions: () => void;
@@ -14,6 +15,7 @@ interface PauseOverlayProps {
 
 export const PauseOverlay: React.FC<PauseOverlayProps> = ({
   bossName,
+  isTutorial = false,
   onResume,
   onRestart,
   onOpenOptions,
@@ -21,7 +23,9 @@ export const PauseOverlay: React.FC<PauseOverlayProps> = ({
 }) => (
   <div className="absolute inset-0 z-30 flex items-center justify-center bg-[#040508]/84 p-4">
     <div className="w-full max-w-sm px-panel p-6 text-center">
-      <p className="text-xs tracking-wide text-[#8c92a4]">{bossName}</p>
+      <p className="text-xs tracking-wide text-[#8c92a4]">
+        {isTutorial ? '수련의 회랑 · 튜토리얼' : bossName}
+      </p>
       <h2 className="font-display text-2xl sm:text-3xl font-bold tracking-[0.1em] text-[#f2ede2] mt-1 px-text-shadow">
         일시정지
       </h2>
@@ -43,7 +47,7 @@ export const PauseOverlay: React.FC<PauseOverlayProps> = ({
           onClick={onRestart}
           className="px-btn px-4 py-2 text-sm font-medium whitespace-nowrap shrink-0 cursor-pointer"
         >
-          현재 보스 재도전
+          {isTutorial ? '튜토리얼 다시하기' : '현재 보스 재도전'}
         </button>
         <button
           type="button"

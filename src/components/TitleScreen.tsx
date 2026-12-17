@@ -7,6 +7,7 @@ import { PixelCursorIcon } from './PixelIcons';
 interface TitleScreenProps {
   onStartRush: () => void;
   onOpenBossSelect: () => void;
+  onStartTutorial: () => void;
   onOpenRecords: () => void;
   onOpenOptions: () => void;
 }
@@ -23,6 +24,7 @@ const BRAZIER_POSITIONS = [
 export const TitleScreen: React.FC<TitleScreenProps> = ({
   onStartRush,
   onOpenBossSelect,
+  onStartTutorial,
   onOpenRecords,
   onOpenOptions,
 }) => {
@@ -161,14 +163,14 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
           </h1>
 
           {/* Pixel Ornament Rule */}
-          <div className="mt-2.5 mb-7 flex items-center gap-1.5">
+          <div className="mt-2.5 mb-5 flex items-center gap-1.5">
             <span className="w-2 h-2 bg-[#5eead4] border border-[#030407]" />
             <span className="w-24 h-[2px] bg-[#36415c]" />
             <span className="w-1.5 h-1.5 bg-[#c8a66a]" />
             <span className="w-12 h-[2px] bg-[#22283a]" />
           </div>
 
-          <nav aria-label="메인 메뉴" className="flex flex-col w-56 sm:w-64 gap-2.5">
+          <nav aria-label="메인 메뉴" className="flex flex-col w-56 sm:w-64 gap-2">
             <button
               type="button"
               onClick={onStartRush}
@@ -185,6 +187,15 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
             >
               <span>보스 선택</span>
               <PixelCursorIcon className="w-2.5 h-2.5 text-[#5b647d] group-hover:text-[#5eead4] transition-colors duration-100" />
+            </button>
+
+            <button
+              type="button"
+              onClick={onStartTutorial}
+              className="group px-btn flex items-center justify-between px-4 py-2 text-sm font-medium text-[#99f6e4] whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#5eead4]"
+            >
+              <span>튜토리얼</span>
+              <PixelCursorIcon className="w-2.5 h-2.5 text-[#5eead4]/70 group-hover:text-[#5eead4] transition-colors duration-100" />
             </button>
 
             <button
