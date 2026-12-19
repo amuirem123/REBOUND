@@ -838,7 +838,6 @@ export class Boss {
           eruptDamageApplied: false,
         });
       }
-      this.onBanner?.('화염 기둥이 솟아오릅니다! 기둥에서 떨어지세요!');
 
       // Pillar eruption sound & shake when rising starts
       this.schedule(0.72, () => {
