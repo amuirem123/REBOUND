@@ -8,7 +8,7 @@ import {
 import { getSpriteBank, SpriteBank } from './sprites';
 import { InputState, Player, PLAYER_BALANCE } from './player';
 import { ProjectileManager } from './projectile';
-import { EffectsManager } from './effects';
+import { EffectsManager, isPointBehindPillar } from './effects';
 import { Boss } from './boss';
 import { TutorialSession } from './tutorial';
 import { circleCircleHit, pointSegmentDistSq } from './collision';
@@ -435,12 +435,27 @@ export class GameEngine {
       this.effects
     );
     this.boss.update(simDt, this.player.x, this.player.y, this.projectiles, this.effects);
+    if (this.boss.shouldRefreshPlayerReflect) {
+      this.boss.shouldRefreshPlayerReflect = false;
+      this.player.reflectCooldown = 0;
+      soundEngine.playReflectReady();
+      this.effects.spawnShockwave(this.player.x, this.player.y, 28, '#fde047', 0.28, 2);
+      this.effects.spawnText(this.player.x, this.player.y - 18, 'REFLECT READY!', '#fde047');
+    }
+
+    // Target Black Hole with reflected bullets during Abyssal Watcher's Last Stand
+    const bhTarget =
+      this.effects.blackHole && this.effects.blackHole.state === 'active'
+        ? this.effects.blackHole
+        : null;
+    const reflectTargetX = bhTarget ? bhTarget.x : this.boss.x;
+    const reflectTargetY = bhTarget ? bhTarget.y : this.boss.y;
 
     // Process Reflection Window before bullet-player damage checks
     const reflectOut = processReflectionWindow(
       this.player,
-      this.boss.x,
-      this.boss.y,
+      reflectTargetX,
+      reflectTargetY,
       this.projectiles,
       this.effects,
       this.combo,
@@ -461,13 +476,40 @@ export class GameEngine {
       simDt,
       this.player.x,
       this.player.y,
-      this.boss.x,
-      this.boss.y,
+      reflectTargetX,
+      reflectTargetY,
       this.effects
     );
 
+    // Gentle gravity pull toward active Black Hole (easily resisted with WASD / escaped with Shift)
+    if (bhTarget && !this.player.isDashing) {
+      const dx = bhTarget.x - this.player.x;
+      const dy = bhTarget.y - this.player.y;
+      const dist = Math.hypot(dx, dy);
+      if (dist > 6) {
+        const pull = 36 * simDt;
+        this.player.x += (dx / dist) * pull;
+        this.player.y += (dy / dist) * pull;
+      }
+    }
+
     this.resolveCollisions();
-    this.effects.update(simDt);
+    const fxEvents = this.effects.update(simDt);
+    if (fxEvents.iceLanded > 0) {
+      soundEngine.playIcePillarLand();
+      this.effects.addShake(2.3, 0.12, this.options.screenShake);
+    }
+    if (fxEvents.iceShattered > 0) {
+      soundEngine.playIcePillarShatter();
+      this.effects.addShake(2.8, 0.16, this.options.screenShake);
+    }
+    if (fxEvents.blackHoleSwallowed) {
+      this.boss.completeBlackHoleExecution(
+        this.projectiles,
+        this.effects,
+        this.options.screenShake
+      );
+    }
 
     // Check Victory / Defeat transitions
     if (!this.fightEnded) {
@@ -556,6 +598,47 @@ export class GameEngine {
           }
         }
       } else if (!this.boss.isDead) {
+        // Check player/reflected bullets feeding Abyssal Watcher's Black Hole
+        const bh = this.effects.blackHole;
+        if (
+          bh &&
+          bh.state === 'active' &&
+          circleCircleHit(bh.x, bh.y, bh.radius + 4, b.x, b.y, b.radius)
+        ) {
+          const isRef = b.owner === 'reflected';
+          const idx = this.projectiles.bullets.indexOf(b);
+          if (idx !== -1) this.projectiles.bullets.splice(idx, 1);
+
+          const gain = isRef ? (b.isJustReflected ? 10 : 7) : 0.5;
+          bh.charge = Math.min(bh.maxCharge, bh.charge + gain);
+          bh.flashTimer = 0.09;
+          soundEngine.playBossHit(isRef, Boolean(b.isJustReflected));
+          this.effects.spawnParticles(
+            b.x,
+            b.y,
+            isRef ? 10 : 4,
+            isRef ? '#67e8f9' : '#e879f9',
+            20,
+            68,
+            0.24,
+            isRef ? 2 : 1
+          );
+          if (isRef) {
+            this.effects.spawnShockwave(bh.x, bh.y, bh.radius + 14, '#67e8f9', 0.22, 2);
+            this.effects.spawnText(bh.x, bh.y - bh.radius - 6, `+${gain}`, '#67e8f9');
+            this.effects.addShake(2.0, 0.1, this.options.screenShake);
+          }
+          if (bh.charge >= bh.maxCharge) {
+            this.boss.beginBlackHoleSwallow(
+              this.projectiles,
+              this.effects,
+              this.options.screenShake
+            );
+            break;
+          }
+          continue;
+        }
+
         // Player bolt or reflected bullet hitting boss
         if (
           circleCircleHit(
@@ -571,6 +654,18 @@ export class GameEngine {
           const wasGroggy = this.boss.isGroggy;
           const idx = this.projectiles.bullets.indexOf(b);
           if (idx !== -1) this.projectiles.bullets.splice(idx, 1);
+
+          if (isRef && b.isMirrorCore && this.boss.lastStandActive && this.boss.config.id === 3) {
+            this.hitStopTimer = 0.14;
+            this.reflections++;
+            this.reflectedDamage += 25;
+            this.boss.completeMirrorCoreExecution(
+              this.projectiles,
+              this.effects,
+              this.options.screenShake
+            );
+            break;
+          }
 
           this.effects.spawnDirectionalParticles(
             b.x,
@@ -653,8 +748,68 @@ export class GameEngine {
       }
     }
 
-    // 2. Boss body contact (during dash or direct touch)
-    if (!this.boss.isDead && !this.boss.isGroggy && !this.player.isInvulnerable) {
+    // 1b. Obsidian Pillar rising eruption damage & solid push-out
+    for (const pil of this.effects.pillars) {
+      if (pil.state === 'rising' && !pil.eruptDamageApplied) {
+        if (
+          circleCircleHit(
+            this.player.x,
+            this.player.y,
+            PLAYER_BALANCE.hitboxRadius,
+            pil.x,
+            pil.y,
+            pil.radius + 2
+          )
+        ) {
+          pil.eruptDamageApplied = true;
+          if (this.player.isDashing) {
+            this.player.onDashEvade(this.effects);
+          } else if (!this.player.isInvulnerable) {
+            if (this.player.takeDamage(this.effects, this.options.screenShake)) {
+              this.hitsTaken++;
+              this.combo = 0;
+            }
+          }
+        }
+      }
+
+      if (pil.state === 'rising' || pil.state === 'standing') {
+        const minDist = pil.radius + PLAYER_BALANCE.hitboxRadius + 2;
+        const dx = this.player.x - pil.x;
+        const dy = this.player.y - pil.y;
+        const dist = Math.hypot(dx, dy);
+        if (dist < minDist) {
+          const nx = dist > 0.01 ? dx / dist : 0;
+          const ny = dist > 0.01 ? dy / dist : 1;
+          this.player.x = pil.x + nx * minDist;
+          this.player.y = pil.y + ny * minDist;
+        }
+      }
+    }
+
+    // 1c. Frost Witch standing Ice Pillar solid push-out
+    for (const ip of this.effects.icePillars) {
+      if (ip.state === 'standing') {
+        const minDist = ip.radius + PLAYER_BALANCE.hitboxRadius + 2;
+        const dx = this.player.x - ip.x;
+        const dy = this.player.y - ip.y;
+        const dist = Math.hypot(dx, dy);
+        if (dist < minDist) {
+          const nx = dist > 0.01 ? dx / dist : 0;
+          const ny = dist > 0.01 ? dy / dist : 1;
+          this.player.x = ip.x + nx * minDist;
+          this.player.y = ip.y + ny * minDist;
+        }
+      }
+    }
+
+    // 2. Boss body contact (during dash or direct touch; skipped while boss is airborne)
+    if (
+      !this.boss.isDead &&
+      !this.boss.isGroggy &&
+      !this.boss.isAirborne &&
+      !this.player.isInvulnerable
+    ) {
       const contactRadius = this.boss.radius * 0.78;
       if (
         circleCircleHit(
@@ -687,7 +842,10 @@ export class GameEngine {
             h.y,
             h.radius - 2
           );
-        } else if (h.kind === 'void_blast' && !h.damageAppliedToPlayer) {
+        } else if (
+          (h.kind === 'void_blast' || h.kind === 'fire_slam' || h.kind === 'frost_shatter') &&
+          !h.damageAppliedToPlayer
+        ) {
           hit = circleCircleHit(
             this.player.x,
             this.player.y,
@@ -707,6 +865,22 @@ export class GameEngine {
             hit = true;
             markOneShotHazard = true;
           }
+        } else if (h.kind === 'arena_cover_wave' && !h.damageAppliedToPlayer) {
+          const d = Math.hypot(this.player.x - h.x, this.player.y - h.y);
+          if (Math.abs(d - h.radius) <= (h.width ?? 11) * 0.65 + PLAYER_BALANCE.hitboxRadius) {
+            if (isPointBehindPillar(this.player.x, this.player.y, h.x, h.y, this.effects.pillars)) {
+              h.damageAppliedToPlayer = true;
+              if (!h.guardedByPillar) {
+                h.guardedByPillar = true;
+                soundEngine.playReflectSuccess(1);
+                this.effects.spawnParticles(this.player.x, this.player.y, 10, '#5eead4', 20, 65, 0.28, 2);
+                this.effects.spawnText(this.player.x, this.player.y - 14, 'GUARDED!', '#5eead4');
+              }
+            } else {
+              hit = true;
+              markOneShotHazard = true;
+            }
+          }
         }
 
         if (hit) {
@@ -723,6 +897,48 @@ export class GameEngine {
             }
             break;
           }
+        }
+      }
+    }
+
+    // 4. Abyssal Watcher Magnetic Field boundary damage (outside safe inner circle)
+    const mf = this.effects.magneticField;
+    if (mf && (mf.state === 'shrinking' || mf.state === 'locked')) {
+      const dx = this.player.x - mf.x;
+      const dy = this.player.y - mf.y;
+      const dist = Math.hypot(dx, dy);
+      if (dist > mf.radius - PLAYER_BALANCE.hitboxRadius) {
+        if (!this.player.isDashing && !this.player.isInvulnerable) {
+          if (this.player.takeDamage(this.effects, this.options.screenShake)) {
+            this.hitsTaken++;
+            this.combo = 0;
+          }
+          const nx = dx / (dist || 1);
+          const ny = dy / (dist || 1);
+          const pullBack = Math.min(dist, Math.max(0, mf.radius - 10));
+          this.player.x = mf.x + nx * pullBack;
+          this.player.y = mf.y + ny * pullBack;
+        }
+      }
+    }
+
+    // 5. Abyssal Watcher Black Hole dark core collision damage + gentle knockback
+    const bh = this.effects.blackHole;
+    if (bh && bh.state === 'active') {
+      const dx = this.player.x - bh.x;
+      const dy = this.player.y - bh.y;
+      const dist = Math.hypot(dx, dy);
+      const coreHitR = bh.radius * 0.62 + PLAYER_BALANCE.hitboxRadius;
+      if (dist < coreHitR) {
+        if (!this.player.isDashing && !this.player.isInvulnerable) {
+          if (this.player.takeDamage(this.effects, this.options.screenShake)) {
+            this.hitsTaken++;
+            this.combo = 0;
+          }
+          const nx = dist > 0.01 ? dx / dist : 0;
+          const ny = dist > 0.01 ? dy / dist : 1;
+          this.player.x = bh.x + nx * (bh.radius + 14);
+          this.player.y = bh.y + ny * (bh.radius + 14);
         }
       }
     }

@@ -29,9 +29,21 @@ export interface Projectile {
   maxLife: number;
   homingTurnRate: number;
   speed: number;
+  orbitCenterX?: number;
+  orbitCenterY?: number;
+  orbitRadius?: number;
+  orbitAngle?: number;
+  orbitAngularSpeed?: number;
+  delayTimer?: number;
+  delayedVx?: number;
+  delayedVy?: number;
   fromMirrorSplit?: boolean;
   isJustReflected?: boolean;
   evadedByDash?: boolean;
+  voidBonusDamage?: number;
+  bouncesLeft?: number;
+  isMirageFake?: boolean;
+  isMirrorCore?: boolean;
   trail: Array<{ x: number; y: number }>;
 }
 
@@ -58,7 +70,18 @@ export class ProjectileManager {
     life?: number;
     radius?: number;
     homingTurnRate?: number;
+    orbitCenterX?: number;
+    orbitCenterY?: number;
+    orbitRadius?: number;
+    orbitAngle?: number;
+    orbitAngularSpeed?: number;
+    delayTimer?: number;
+    delayedVx?: number;
+    delayedVy?: number;
     fromMirrorSplit?: boolean;
+    bouncesLeft?: number;
+    isMirageFake?: boolean;
+    isMirrorCore?: boolean;
   }): Projectile {
     const speed = Math.hypot(opts.vx, opts.vy);
     const bullet: Projectile = {
@@ -78,7 +101,18 @@ export class ProjectileManager {
       maxLife: opts.life ?? 6.5,
       homingTurnRate: opts.homingTurnRate ?? 2.2,
       speed,
+      orbitCenterX: opts.orbitCenterX,
+      orbitCenterY: opts.orbitCenterY,
+      orbitRadius: opts.orbitRadius,
+      orbitAngle: opts.orbitAngle,
+      orbitAngularSpeed: opts.orbitAngularSpeed,
+      delayTimer: opts.delayTimer,
+      delayedVx: opts.delayedVx,
+      delayedVy: opts.delayedVy,
       fromMirrorSplit: opts.fromMirrorSplit,
+      bouncesLeft: opts.bouncesLeft,
+      isMirageFake: opts.isMirageFake,
+      isMirrorCore: opts.isMirrorCore,
       isJustReflected: false,
       evadedByDash: false,
       trail: [],
@@ -134,14 +168,19 @@ export class ProjectileManager {
             const dx = b.x - other.x;
             const dy = b.y - other.y;
             const distSq = dx * dx + dy * dy;
-            if (distSq > 4 && distSq < 76 * 76) {
+            if (distSq > 4 && distSq < 48 * 48) {
               const dist = Math.sqrt(distSq);
               const pull = 165 * dt;
               other.x += (dx / dist) * pull;
               other.y += (dy / dist) * pull;
               if (dist < 10) {
-                // Consume pulled bullet into void blast power
-                b.damage += 0.5;
+                // Consume pulled bullet into void blast power (capped at +1.5 bonus)
+                const bonus = b.voidBonusDamage ?? 0;
+                if (bonus < 1.5) {
+                  const add = Math.min(0.25, 1.5 - bonus);
+                  b.damage += add;
+                  b.voidBonusDamage = bonus + add;
+                }
                 effects.spawnParticles(other.x, other.y, 4, '#c084fc', 15, 45, 0.22, 2);
                 this.bullets.splice(j, 1);
                 if (j < i) i--;
@@ -156,8 +195,35 @@ export class ProjectileManager {
         if (b.trail.length > 7) b.trail.shift();
       }
 
-      b.x += b.vx * dt;
-      b.y += b.vy * dt;
+      if (b.owner === 'enemy' && b.delayTimer !== undefined && b.delayTimer > 0) {
+        b.delayTimer = Math.max(0, b.delayTimer - dt);
+        if (Math.random() < 0.25) {
+          effects.spawnParticles(b.x, b.y, 1, '#d8b4fe', 4, 14, 0.16, 1);
+        }
+        if (b.delayTimer === 0 && b.delayedVx !== undefined && b.delayedVy !== undefined) {
+          b.vx = b.delayedVx;
+          b.vy = b.delayedVy;
+          b.speed = Math.hypot(b.vx, b.vy);
+          b.delayedVx = undefined;
+          b.delayedVy = undefined;
+        }
+      } else if (
+        b.owner === 'enemy' &&
+        b.motion === 'orbiter' &&
+        b.orbitCenterX !== undefined &&
+        b.orbitCenterY !== undefined
+      ) {
+        const angVel = b.orbitAngularSpeed ?? 0.88;
+        const rad = b.orbitRadius ?? 40;
+        b.orbitAngle = (b.orbitAngle ?? 0) + angVel * dt;
+        b.x = b.orbitCenterX + Math.cos(b.orbitAngle) * rad;
+        b.y = b.orbitCenterY + Math.sin(b.orbitAngle) * rad;
+        b.vx = -Math.sin(b.orbitAngle) * angVel * rad;
+        b.vy = Math.cos(b.orbitAngle) * angVel * rad;
+      } else {
+        b.x += b.vx * dt;
+        b.y += b.vy * dt;
+      }
 
       // Subtle elemental trail particles
       if (b.owner === 'reflected' && Math.random() < 0.38) {
@@ -185,7 +251,41 @@ export class ProjectileManager {
         }
       }
 
-      // Arena bounds check
+      // Arena bounds check (with Kaleidoscope wall bounce support)
+      const minX = ARENA_MARGIN_X + 2;
+      const maxX = GAME_WIDTH - ARENA_MARGIN_X - 2;
+      const minY = ARENA_MARGIN_TOP + 2;
+      const maxY = GAME_HEIGHT - ARENA_MARGIN_BOTTOM - 2;
+
+      if (b.owner === 'enemy' && (b.bouncesLeft ?? 0) > 0) {
+        let bounced = false;
+        if (b.x < minX && b.vx < 0) {
+          b.x = minX;
+          b.vx = -b.vx;
+          bounced = true;
+        } else if (b.x > maxX && b.vx > 0) {
+          b.x = maxX;
+          b.vx = -b.vx;
+          bounced = true;
+        }
+        if (b.y < minY && b.vy < 0) {
+          b.y = minY;
+          b.vy = -b.vy;
+          bounced = true;
+        } else if (b.y > maxY && b.vy > 0) {
+          b.y = maxY;
+          b.vy = -b.vy;
+          bounced = true;
+        }
+        if (bounced) {
+          b.bouncesLeft = (b.bouncesLeft ?? 1) - 1;
+          b.life = Math.max(b.life, 2.8);
+          effects.spawnParticles(b.x, b.y, 5, '#67e8f9', 16, 48, 0.2, 1);
+          effects.spawnStarFlash(b.x, b.y, 5, '#e0f2fe', 0.14);
+          continue;
+        }
+      }
+
       if (
         b.x < ARENA_MARGIN_X - 4 ||
         b.x > GAME_WIDTH - ARENA_MARGIN_X + 4 ||
@@ -254,8 +354,45 @@ export class ProjectileManager {
           const pulse = 0.24 + 0.12 * Math.sin(time * 14 + b.id);
           ctx.fillStyle = `rgba(244, 63, 94, ${pulse.toFixed(2)})`;
           ctx.fillRect(Math.round(b.x - 6), Math.round(b.y - 6), 12, 12);
+        } else if (b.owner === 'enemy' && (b.bouncesLeft ?? 0) > 0) {
+          const pulse = 0.26 + 0.14 * Math.sin(time * 12 + b.id);
+          ctx.fillStyle = `rgba(103, 232, 249, ${pulse.toFixed(2)})`;
+          ctx.fillRect(Math.round(b.x - 5), Math.round(b.y - 5), 10, 10);
+          ctx.fillStyle = '#e0f2fe';
+          ctx.fillRect(Math.round(b.x - 1), Math.round(b.y - 6), 2, 1);
+          ctx.fillRect(Math.round(b.x - 1), Math.round(b.y + 5), 2, 1);
         }
-        ctx.drawImage(sprite, Math.round(b.x - w * 0.5), Math.round(b.y - h * 0.5));
+        if (b.isMirrorCore) {
+          const cx = Math.round(b.x);
+          const cy = Math.round(b.y);
+          const pulse = 1 + 0.18 * Math.sin(time * 16);
+          const outer = Math.round(12 * pulse);
+          ctx.save();
+          // Outer golden-cyan halo
+          ctx.fillStyle = b.owner === 'reflected' ? 'rgba(253, 224, 71, 0.34)' : 'rgba(103, 232, 249, 0.34)';
+          ctx.fillRect(cx - outer, cy - outer, outer * 2, outer * 2);
+          // Faceted diamond crystal orb
+          for (let dy = -9; dy <= 9; dy++) {
+            const span = 9 - Math.abs(dy);
+            ctx.fillStyle =
+              b.owner === 'reflected'
+                ? Math.abs(dy) <= 3 ? '#ffffff' : '#fde047'
+                : Math.abs(dy) <= 3 ? '#ffffff' : Math.abs(dy) <= 6 ? '#67e8f9' : '#818cf8';
+            ctx.fillRect(cx - span, cy + dy, span * 2 + 1, 1);
+          }
+          // Crisp cross glint
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(cx - 12, cy, 25, 1);
+          ctx.fillRect(cx, cy - 12, 1, 25);
+          ctx.restore();
+        } else if (b.owner === 'enemy' && b.isMirageFake) {
+          ctx.save();
+          ctx.globalAlpha = 0.52 + 0.12 * Math.sin(time * 18 + b.id);
+          ctx.drawImage(sprite, Math.round(b.x - w * 0.5), Math.round(b.y - h * 0.5));
+          ctx.restore();
+        } else {
+          ctx.drawImage(sprite, Math.round(b.x - w * 0.5), Math.round(b.y - h * 0.5));
+        }
       }
     }
   }

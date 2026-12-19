@@ -49,16 +49,25 @@ export function processReflectionWindow(
       b.owner = 'reflected';
       b.reflectable = false;
       b.motion = 'straight';
+      b.bouncesLeft = 0;
+      b.isMirageFake = false;
       b.life = 3.5;
       b.isJustReflected = isJust;
       b.trail = [{ x: b.x, y: b.y }];
 
       const angleToBoss = Math.atan2(bossY - b.y, bossX - b.x);
       const speedMult = isJust ? 1.9 : 1.65;
-      const boostSpeed = Math.max(isJust ? 240 : 210, Math.min(330, b.speed * speedMult));
+      const boostSpeed = b.isMirrorCore
+        ? 265
+        : Math.max(isJust ? 240 : 210, Math.min(330, b.speed * speedMult));
       b.speed = boostSpeed;
       b.vx = Math.cos(angleToBoss) * boostSpeed;
       b.vy = Math.sin(angleToBoss) * boostSpeed;
+      if (b.isMirrorCore) {
+        b.isJustReflected = true;
+        effects.spawnShockwave(b.x, b.y, 68, '#fde047', 0.36, 3);
+        effects.spawnText(player.x, player.y - 24, 'THE LAST REFLECTION!', '#fde047');
+      }
 
       // Standard = 1.5 DMG, Just Reflect = 2.2 DMG
       b.damage = isJust ? 2.2 : PLAYER_BALANCE.reflectDamage;
@@ -138,7 +147,7 @@ export function triggerUltimateRelease(
   // Clear all reflectable enemy projectiles within huge arena burst
   for (let i = projectiles.bullets.length - 1; i >= 0; i--) {
     const b = projectiles.bullets[i];
-    if (b.owner === 'enemy' && b.reflectable) {
+    if (b.owner === 'enemy' && b.reflectable && !b.isMirrorCore) {
       effects.spawnParticles(b.x, b.y, 5, '#22d3ee', 20, 70, 0.26, 2);
       projectiles.bullets.splice(i, 1);
       clearedBullets++;

@@ -400,6 +400,19 @@ class SoundEngine {
     this.noise(0.14, 0.14, 3800, 0.03);
   }
 
+  playIcePillarLand(): void {
+    this.tone(175, 48, 0.13, 'sawtooth', 0.22);
+    this.tone(520, 150, 0.1, 'triangle', 0.18);
+    this.tone(1320, 840, 0.07, 'sine', 0.11, 0.01);
+    this.noise(0.11, 0.2, 2600);
+  }
+
+  playIcePillarShatter(): void {
+    this.tone(1480, 460, 0.18, 'triangle', 0.2);
+    this.tone(240, 72, 0.22, 'sawtooth', 0.22);
+    this.noise(0.2, 0.24, 3600);
+  }
+
   playUiClick(): void {
     this.tone(540, 720, 0.05, 'triangle', 0.12);
   }
