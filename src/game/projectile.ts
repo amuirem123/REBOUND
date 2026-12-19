@@ -161,14 +161,15 @@ export class ProjectileManager {
         b.vy = Math.sin(nextAngle) * b.speed;
 
         // Void elemental reflected property: pulls nearby reflectable enemy bullets inward!
-        if (b.element === 'void') {
+        if (b.element === 'void' && this.bullets.length > 1) {
           for (let j = this.bullets.length - 1; j >= 0; j--) {
+            if (j === i) continue;
             const other = this.bullets[j];
             if (other.owner !== 'enemy' || !other.reflectable) continue;
             const dx = b.x - other.x;
             const dy = b.y - other.y;
             const distSq = dx * dx + dy * dy;
-            if (distSq > 4 && distSq < 48 * 48) {
+            if (distSq > 4 && distSq < 2304) {
               const dist = Math.sqrt(distSq);
               const pull = 165 * dt;
               other.x += (dx / dist) * pull;
@@ -191,8 +192,15 @@ export class ProjectileManager {
       }
 
       if (b.owner === 'reflected') {
-        b.trail.push({ x: b.x, y: b.y });
-        if (b.trail.length > 7) b.trail.shift();
+        if (b.trail.length < 7) {
+          b.trail.push({ x: b.x, y: b.y });
+        } else {
+          // Reuse oldest point object to eliminate per-frame GC allocation
+          const recycled = b.trail.shift()!;
+          recycled.x = b.x;
+          recycled.y = b.y;
+          b.trail.push(recycled);
+        }
       }
 
       if (b.owner === 'enemy' && b.delayTimer !== undefined && b.delayTimer > 0) {
@@ -310,14 +318,22 @@ export class ProjectileManager {
   }
 
   render(ctx: CanvasRenderingContext2D, sprites: SpriteBank, time: number): void {
-    for (const b of this.bullets) {
+    const bullets = this.bullets;
+    if (bullets.length === 0) return;
+
+    ctx.save();
+    for (let i = 0; i < bullets.length; i++) {
+      const b = bullets[i];
       // Connected luminous pixel streak afterglow for reflected bullets
       if (b.owner === 'reflected' && b.trail.length > 0) {
-        ctx.save();
-        for (let t = 0; t < b.trail.length; t++) {
+        const len = b.trail.length;
+        const baseAlpha = b.isJustReflected ? 0.56 : 0.44;
+        ctx.fillStyle = b.isJustReflected ? '#fde047' : '#67e8f9';
+        for (let t = 0; t < len; t++) {
           const pt = b.trail[t];
-          const next = t + 1 < b.trail.length ? b.trail[t + 1] : { x: b.x, y: b.y };
-          const ratio = (t + 1) / (b.trail.length + 1);
+          const nx = t + 1 < len ? b.trail[t + 1].x : b.x;
+          const ny = t + 1 < len ? b.trail[t + 1].y : b.y;
+          const ratio = (t + 1) / (len + 1);
           const thickness = b.isJustReflected
             ? ratio > 0.65
               ? 3
@@ -327,11 +343,10 @@ export class ProjectileManager {
             : ratio > 0.55
             ? 2
             : 1;
-          ctx.globalAlpha = (b.isJustReflected ? 0.56 : 0.44) * ratio;
-          ctx.fillStyle = b.isJustReflected ? '#fde047' : '#67e8f9';
-          drawPixelLine(ctx, pt.x, pt.y, next.x, next.y, thickness);
+          ctx.globalAlpha = baseAlpha * ratio;
+          drawPixelLine(ctx, pt.x, pt.y, nx, ny, thickness);
         }
-        ctx.restore();
+        ctx.globalAlpha = 1;
       }
 
       const key = getBulletSpriteKey(
@@ -341,59 +356,59 @@ export class ProjectileManager {
         Boolean(b.isJustReflected)
       );
       const sprite = sprites.bullets[key];
-      if (sprite) {
-        const w = sprite.width;
-        const h = sprite.height;
-        // Subtle glow under reflected or unreflectable projectiles for readability
-        if (b.owner === 'reflected') {
-          ctx.fillStyle = b.isJustReflected
-            ? 'rgba(250, 204, 21, 0.34)'
-            : 'rgba(103, 232, 249, 0.28)';
-          ctx.fillRect(Math.round(b.x - 5), Math.round(b.y - 5), 10, 10);
-        } else if (b.owner === 'enemy' && !b.reflectable) {
-          const pulse = 0.24 + 0.12 * Math.sin(time * 14 + b.id);
-          ctx.fillStyle = `rgba(244, 63, 94, ${pulse.toFixed(2)})`;
-          ctx.fillRect(Math.round(b.x - 6), Math.round(b.y - 6), 12, 12);
-        } else if (b.owner === 'enemy' && (b.bouncesLeft ?? 0) > 0) {
-          const pulse = 0.26 + 0.14 * Math.sin(time * 12 + b.id);
-          ctx.fillStyle = `rgba(103, 232, 249, ${pulse.toFixed(2)})`;
-          ctx.fillRect(Math.round(b.x - 5), Math.round(b.y - 5), 10, 10);
-          ctx.fillStyle = '#e0f2fe';
-          ctx.fillRect(Math.round(b.x - 1), Math.round(b.y - 6), 2, 1);
-          ctx.fillRect(Math.round(b.x - 1), Math.round(b.y + 5), 2, 1);
+      if (!sprite) continue;
+      const w = sprite.width;
+      const h = sprite.height;
+
+      // Subtle glow under reflected or unreflectable projectiles (no per-frame rgba strings)
+      if (b.owner === 'reflected') {
+        ctx.fillStyle = b.isJustReflected ? '#facc15' : '#67e8f9';
+        ctx.globalAlpha = b.isJustReflected ? 0.34 : 0.28;
+        ctx.fillRect(Math.round(b.x - 5), Math.round(b.y - 5), 10, 10);
+        ctx.globalAlpha = 1;
+      } else if (b.owner === 'enemy' && !b.reflectable) {
+        ctx.fillStyle = '#f43f5e';
+        ctx.globalAlpha = 0.24 + 0.12 * Math.sin(time * 14 + b.id);
+        ctx.fillRect(Math.round(b.x - 6), Math.round(b.y - 6), 12, 12);
+        ctx.globalAlpha = 1;
+      } else if (b.owner === 'enemy' && (b.bouncesLeft ?? 0) > 0) {
+        ctx.fillStyle = '#67e8f9';
+        ctx.globalAlpha = 0.26 + 0.14 * Math.sin(time * 12 + b.id);
+        ctx.fillRect(Math.round(b.x - 5), Math.round(b.y - 5), 10, 10);
+        ctx.globalAlpha = 1;
+        ctx.fillStyle = '#e0f2fe';
+        ctx.fillRect(Math.round(b.x - 1), Math.round(b.y - 6), 2, 1);
+        ctx.fillRect(Math.round(b.x - 1), Math.round(b.y + 5), 2, 1);
+      }
+
+      if (b.isMirrorCore) {
+        const cx = Math.round(b.x);
+        const cy = Math.round(b.y);
+        const pulse = 1 + 0.18 * Math.sin(time * 16);
+        const outer = Math.round(12 * pulse);
+        ctx.fillStyle = b.owner === 'reflected' ? '#fde047' : '#67e8f9';
+        ctx.globalAlpha = 0.34;
+        ctx.fillRect(cx - outer, cy - outer, outer * 2, outer * 2);
+        ctx.globalAlpha = 1;
+        for (let dy = -9; dy <= 9; dy++) {
+          const span = 9 - Math.abs(dy);
+          ctx.fillStyle =
+            b.owner === 'reflected'
+              ? Math.abs(dy) <= 3 ? '#ffffff' : '#fde047'
+              : Math.abs(dy) <= 3 ? '#ffffff' : Math.abs(dy) <= 6 ? '#67e8f9' : '#818cf8';
+          ctx.fillRect(cx - span, cy + dy, span * 2 + 1, 1);
         }
-        if (b.isMirrorCore) {
-          const cx = Math.round(b.x);
-          const cy = Math.round(b.y);
-          const pulse = 1 + 0.18 * Math.sin(time * 16);
-          const outer = Math.round(12 * pulse);
-          ctx.save();
-          // Outer golden-cyan halo
-          ctx.fillStyle = b.owner === 'reflected' ? 'rgba(253, 224, 71, 0.34)' : 'rgba(103, 232, 249, 0.34)';
-          ctx.fillRect(cx - outer, cy - outer, outer * 2, outer * 2);
-          // Faceted diamond crystal orb
-          for (let dy = -9; dy <= 9; dy++) {
-            const span = 9 - Math.abs(dy);
-            ctx.fillStyle =
-              b.owner === 'reflected'
-                ? Math.abs(dy) <= 3 ? '#ffffff' : '#fde047'
-                : Math.abs(dy) <= 3 ? '#ffffff' : Math.abs(dy) <= 6 ? '#67e8f9' : '#818cf8';
-            ctx.fillRect(cx - span, cy + dy, span * 2 + 1, 1);
-          }
-          // Crisp cross glint
-          ctx.fillStyle = '#ffffff';
-          ctx.fillRect(cx - 12, cy, 25, 1);
-          ctx.fillRect(cx, cy - 12, 1, 25);
-          ctx.restore();
-        } else if (b.owner === 'enemy' && b.isMirageFake) {
-          ctx.save();
-          ctx.globalAlpha = 0.52 + 0.12 * Math.sin(time * 18 + b.id);
-          ctx.drawImage(sprite, Math.round(b.x - w * 0.5), Math.round(b.y - h * 0.5));
-          ctx.restore();
-        } else {
-          ctx.drawImage(sprite, Math.round(b.x - w * 0.5), Math.round(b.y - h * 0.5));
-        }
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(cx - 12, cy, 25, 1);
+        ctx.fillRect(cx, cy - 12, 1, 25);
+      } else if (b.owner === 'enemy' && b.isMirageFake) {
+        ctx.globalAlpha = 0.52 + 0.12 * Math.sin(time * 18 + b.id);
+        ctx.drawImage(sprite, Math.round(b.x - w * 0.5), Math.round(b.y - h * 0.5));
+        ctx.globalAlpha = 1;
+      } else {
+        ctx.drawImage(sprite, Math.round(b.x - w * 0.5), Math.round(b.y - h * 0.5));
       }
     }
+    ctx.restore();
   }
 }

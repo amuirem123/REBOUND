@@ -81,7 +81,7 @@ export class GameEngine {
     this.canvas = canvas;
     this.canvas.width = GAME_WIDTH;
     this.canvas.height = GAME_HEIGHT;
-    const ctx = canvas.getContext('2d');
+    const ctx = canvas.getContext('2d', { alpha: false });
     if (!ctx) throw new Error('Could not initialize 2D context');
     this.ctx = ctx;
     this.ctx.imageSmoothingEnabled = false;
@@ -551,17 +551,18 @@ export class GameEngine {
     }
 
     this.hudThrottleTimer += dt;
-    if (this.hudThrottleTimer >= 0.05) {
+    if (this.hudThrottleTimer >= 0.066) {
       this.hudThrottleTimer = 0;
       this.pushHud();
     }
   }
 
   private resolveCollisions(): void {
-    // 1. Bullet collisions (snapshot prevents index corruption when takeDamage clears/splices bullets)
-    const bulletsSnapshot = [...this.projectiles.bullets];
-    for (const b of bulletsSnapshot) {
-      if (!this.projectiles.bullets.includes(b)) continue;
+    // 1. Bullet collisions (O(N) reverse index loop, zero snapshot allocation)
+    const bullets = this.projectiles.bullets;
+    for (let i = bullets.length - 1; i >= 0; i--) {
+      if (i >= bullets.length) continue;
+      const b = bullets[i];
 
       if (b.owner === 'enemy') {
         if (this.player.isDashing) {
@@ -590,8 +591,7 @@ export class GameEngine {
             b.radius * 0.75
           )
         ) {
-          const idx = this.projectiles.bullets.indexOf(b);
-          if (idx !== -1) this.projectiles.bullets.splice(idx, 1);
+          bullets.splice(i, 1);
           if (this.player.takeDamage(this.effects, this.options.screenShake)) {
             this.hitsTaken++;
             this.combo = 0;
@@ -606,8 +606,7 @@ export class GameEngine {
           circleCircleHit(bh.x, bh.y, bh.radius + 4, b.x, b.y, b.radius)
         ) {
           const isRef = b.owner === 'reflected';
-          const idx = this.projectiles.bullets.indexOf(b);
-          if (idx !== -1) this.projectiles.bullets.splice(idx, 1);
+          bullets.splice(i, 1);
 
           const gain = isRef ? (b.isJustReflected ? 10 : 7) : 0.5;
           bh.charge = Math.min(bh.maxCharge, bh.charge + gain);
@@ -652,8 +651,8 @@ export class GameEngine {
         ) {
           const isRef = b.owner === 'reflected';
           const wasGroggy = this.boss.isGroggy;
-          const idx = this.projectiles.bullets.indexOf(b);
-          if (idx !== -1) this.projectiles.bullets.splice(idx, 1);
+          bullets.splice(i, 1);
+          const lenAfterSplice = bullets.length;
 
           if (isRef && b.isMirrorCore && this.boss.lastStandActive && this.boss.config.id === 3) {
             this.hitStopTimer = 0.14;
@@ -743,6 +742,10 @@ export class GameEngine {
           }
           if (this.boss.isDead) {
             break;
+          }
+          if (bullets.length !== lenAfterSplice) {
+            // Phase transition or Last Stand mutated/cleared bullets; re-clamp index safely
+            i = Math.min(i, bullets.length);
           }
         }
       }

@@ -1,4 +1,5 @@
 import {
+  addPixelLineToPath,
   drawDitheredCircle,
   drawPixelCircle,
   drawPixelLine,
@@ -258,6 +259,33 @@ function getDitherLightSprite(color: string, radius = 26): HTMLCanvasElement {
   return c;
 }
 
+let lowHpCornerCache: HTMLCanvasElement | null = null;
+
+function getLowHpCornerSprite(): HTMLCanvasElement {
+  if (lowHpCornerCache) return lowHpCornerCache;
+  const depth = 22;
+  const c = document.createElement('canvas');
+  c.width = depth;
+  c.height = depth;
+  const g = c.getContext('2d');
+  if (g) {
+    g.fillStyle = '#dc2626';
+    for (let y = 0; y < depth; y += 2) {
+      const span = depth - y;
+      for (let x = 0; x < span; x += 2) {
+        if ((x + y) % 4 !== 0) continue;
+        const fade = 1 - (x + y) / (depth * 1.1);
+        if (fade <= 0) continue;
+        g.globalAlpha = fade;
+        g.fillRect(x, y, 2, 2);
+      }
+    }
+    g.globalAlpha = 1;
+  }
+  lowHpCornerCache = c;
+  return c;
+}
+
 const iceSpearCache = new Map<string, HTMLCanvasElement>();
 
 function getIceSpearSprite(flash: boolean, isMirror = false): HTMLCanvasElement {
@@ -380,6 +408,169 @@ function getIceSpearSprite(flash: boolean, isMirror = false): HTMLCanvasElement 
   return c;
 }
 
+const arenaPillarCache = new Map<string, HTMLCanvasElement>();
+
+function getArenaPillarSprite(isMirror: boolean, isRising: boolean): HTMLCanvasElement {
+  const key = `${isMirror ? 'm' : 'w'}_${isRising ? 'r' : 's'}`;
+  const cached = arenaPillarCache.get(key);
+  if (cached) return cached;
+
+  const w = 34;
+  const h = 40;
+  const c = document.createElement('canvas');
+  c.width = w;
+  c.height = h;
+  const g = c.getContext('2d');
+  if (!g) return c;
+  g.imageSmoothingEnabled = false;
+
+  const cx = 17;
+  const baseY = 36;
+
+  // Theme palettes (left-lit volcanic obsidian vs. faceted mirror prism)
+  const outline = isMirror ? '#090d1f' : '#08050b';
+  const darkest = isMirror ? '#0f172a' : '#120d16';
+  const body = isMirror ? '#1e293b' : '#241c2b';
+  const mid = isMirror ? '#334155' : '#3a2d45';
+  const lit = isMirror ? '#38bdf8' : '#564566';
+  const rim = isMirror ? '#e0f2fe' : '#7b658f';
+
+  const veinOuter = isMirror ? '#0284c7' : '#9a3412';
+  const veinMid = isMirror
+    ? isRising ? '#a5f3fc' : '#38bdf8'
+    : isRising ? '#fb923c' : '#ea580c';
+  const veinHot = isMirror
+    ? '#ffffff'
+    : isRising ? '#fef9c3' : '#fde047';
+
+  // 1. Crisp outer silhouette outline (horned capital + fluted shaft + stepped pedestal)
+  g.fillStyle = outline;
+  // Twin corner crown horns on capital
+  g.fillRect(cx - 13, 3, 5, 6);
+  g.fillRect(cx + 8, 3, 5, 6);
+  g.fillRect(cx - 12, 2, 3, 2);
+  g.fillRect(cx + 9, 2, 3, 2);
+  // Capital slab
+  g.fillRect(cx - 13, 5, 26, 7);
+  // Upper neck collar
+  g.fillRect(cx - 11, 11, 22, 3);
+  // Main heavy stone shaft
+  g.fillRect(cx - 10, 13, 20, 18);
+  // Lower stepped plinth collar
+  g.fillRect(cx - 12, 29, 24, 4);
+  // Wide flared pedestal base
+  g.fillRect(cx - 14, 32, 28, 6);
+
+  // 2. Main stone fill
+  g.fillStyle = body;
+  g.fillRect(cx - 12, 6, 24, 5); // capital
+  g.fillRect(cx - 10, 12, 20, 1); // neck
+  g.fillRect(cx - 9, 13, 18, 17); // shaft
+  g.fillRect(cx - 11, 30, 22, 3); // plinth
+  g.fillRect(cx - 13, 33, 26, 4); // pedestal
+
+  // Capital corner horns body
+  g.fillRect(cx - 12, 4, 3, 3);
+  g.fillRect(cx + 9, 4, 3, 3);
+
+  // 3. Left-lit architectural bevels & right shadow side
+  g.fillStyle = mid;
+  g.fillRect(cx - 12, 6, 9, 4);
+  g.fillRect(cx - 9, 13, 6, 17);
+  g.fillRect(cx - 11, 30, 8, 3);
+  g.fillRect(cx - 13, 33, 9, 4);
+  g.fillRect(cx - 12, 4, 2, 2);
+
+  g.fillStyle = lit;
+  g.fillRect(cx - 12, 6, 2, 4);
+  g.fillRect(cx - 9, 14, 2, 15);
+  g.fillRect(cx - 11, 30, 2, 2);
+  g.fillRect(cx - 13, 33, 2, 3);
+  g.fillRect(cx - 12, 4, 1, 2);
+
+  g.fillStyle = mid;
+  g.fillRect(cx - 11, 6, 22, 2);
+  g.fillStyle = rim;
+  g.fillRect(cx - 11, 6, 15, 1);
+  g.fillRect(cx - 9, 14, 1, 14);
+  g.fillRect(cx - 11, 30, 12, 1);
+  g.fillRect(cx - 13, 33, 14, 1);
+  g.fillRect(cx - 12, 3, 1, 1);
+  g.fillStyle = lit;
+  g.fillRect(cx + 9, 3, 1, 1);
+
+  g.fillStyle = darkest;
+  g.fillRect(cx + 5, 6, 7, 5);
+  g.fillRect(cx + 4, 13, 5, 17);
+  g.fillRect(cx + 5, 30, 6, 3);
+  g.fillRect(cx + 6, 33, 7, 4);
+  g.fillRect(cx + 10, 4, 2, 3);
+
+  // 4. Vertical carved flute recesses & weathered masonry joints
+  g.fillStyle = outline;
+  g.fillRect(cx - 5, 14, 1, 15);
+  g.fillRect(cx + 4, 14, 1, 15);
+  g.fillRect(cx - 9, 20, 4, 1);
+  g.fillRect(cx + 5, 24, 4, 1);
+  g.fillRect(cx - 11, 32, 22, 1);
+  g.fillRect(cx - 12, 10, 24, 1);
+  g.clearRect(cx + 9, 18, 1, 2);
+  g.fillStyle = outline;
+  g.fillRect(cx + 8, 18, 1, 2);
+
+  // 5. Glowing recessed top basin pool (molten ember bowl / mirror prism well)
+  g.fillStyle = veinOuter;
+  g.fillRect(cx - 7, 6, 14, 3);
+  g.fillStyle = veinMid;
+  g.fillRect(cx - 5, 7, 10, 1);
+  g.fillStyle = veinHot;
+  g.fillRect(cx - 2, 7, 4, 1);
+
+  // 6. Glowing fissure veins & inlaid center rune diamond
+  if (isMirror) {
+    g.fillStyle = 'rgba(224, 242, 254, 0.35)';
+    drawPixelLine(g, cx - 8, 26, cx + 2, 14, 2);
+    g.fillStyle = 'rgba(255, 255, 255, 0.52)';
+    drawPixelLine(g, cx - 7, 25, cx + 1, 15, 1);
+  }
+
+  g.fillStyle = veinOuter;
+  g.fillRect(cx - 2, 12, 4, 21);
+  g.fillRect(cx - 6, 23, 5, 2);
+  g.fillRect(cx + 1, 17, 5, 2);
+  g.fillRect(cx - 4, 29, 3, 5);
+  g.fillRect(cx + 2, 28, 3, 6);
+
+  for (let dy = -4; dy <= 4; dy++) {
+    const span = 4 - Math.abs(dy);
+    g.fillStyle = outline;
+    g.fillRect(cx - span - 1, 21 + dy, span * 2 + 3, 1);
+  }
+  for (let dy = -3; dy <= 3; dy++) {
+    const span = 3 - Math.abs(dy);
+    g.fillStyle = Math.abs(dy) <= 1 && span >= 2 ? veinHot : veinMid;
+    g.fillRect(cx - span, 21 + dy, span * 2 + 1, 1);
+  }
+
+  g.fillStyle = veinMid;
+  g.fillRect(cx - 1, 12, 2, 5);
+  g.fillRect(cx - 1, 25, 2, 8);
+  g.fillRect(cx - 5, 23, 3, 1);
+  g.fillRect(cx + 2, 18, 3, 1);
+  g.fillRect(cx - 3, 31, 2, 3);
+  g.fillRect(cx + 3, 30, 1, 4);
+
+  g.fillStyle = veinHot;
+  g.fillRect(cx, 13, 1, 3);
+  g.fillRect(cx, 26, 1, 5);
+  g.fillRect(cx - 1, 20, 3, 2);
+  g.fillRect(cx, 19, 1, 4);
+  g.fillRect(cx - 1, baseY - 2, 2, 1);
+
+  arenaPillarCache.set(key, c);
+  return c;
+}
+
 export class EffectsManager {
   particles: Particle[] = [];
   ambientParticles: AmbientParticle[] = [];
@@ -403,9 +594,11 @@ export class EffectsManager {
   flashAlpha = 0;
   flashColor = '#67e8f9';
   private ambientSpawnTimer = 0;
+  private particleCursor = 0;
 
   clear(): void {
     this.particles.length = 0;
+    this.particleCursor = 0;
     this.ambientParticles.length = 0;
     this.shockwaves.length = 0;
     this.telegraphs.length = 0;
@@ -452,12 +645,9 @@ export class EffectsManager {
   ): void {
     const cap = 260;
     for (let i = 0; i < count; i++) {
-      if (this.particles.length >= cap) {
-        this.particles.shift();
-      }
       const angle = Math.random() * Math.PI * 2;
       const speed = speedMin + Math.random() * (speedMax - speedMin);
-      this.particles.push({
+      const particle: Particle = {
         x,
         y,
         vx: Math.cos(angle) * speed,
@@ -467,7 +657,13 @@ export class EffectsManager {
         size,
         color,
         drag: 0.92,
-      });
+      };
+      if (this.particles.length < cap) {
+        this.particles.push(particle);
+      } else {
+        this.particles[this.particleCursor] = particle;
+        this.particleCursor = (this.particleCursor + 1) % cap;
+      }
     }
   }
 
@@ -487,12 +683,9 @@ export class EffectsManager {
     const cap = 260;
     const baseAngle = Math.atan2(dirY, dirX);
     for (let i = 0; i < count; i++) {
-      if (this.particles.length >= cap) {
-        this.particles.shift();
-      }
       const angle = baseAngle + (Math.random() - 0.5) * spreadRad;
       const speed = speedMin + Math.random() * (speedMax - speedMin);
-      this.particles.push({
+      const particle: Particle = {
         x,
         y,
         vx: Math.cos(angle) * speed,
@@ -502,7 +695,13 @@ export class EffectsManager {
         size,
         color,
         drag: 0.9,
-      });
+      };
+      if (this.particles.length < cap) {
+        this.particles.push(particle);
+      } else {
+        this.particles[this.particleCursor] = particle;
+        this.particleCursor = (this.particleCursor + 1) % cap;
+      }
     }
   }
 
@@ -599,7 +798,10 @@ export class EffectsManager {
       const p = this.particles[i];
       p.life -= dt;
       if (p.life <= 0) {
-        this.particles.splice(i, 1);
+        const last = this.particles.pop()!;
+        if (i < this.particles.length) {
+          this.particles[i] = last;
+        }
         continue;
       }
       p.x += p.vx * dt;
@@ -676,8 +878,10 @@ export class EffectsManager {
           pil.timer = 0.22;
           pil.riseProgress = 0;
           pil.eruptDamageApplied = false;
-          this.spawnShockwave(pil.x, pil.y, 26, '#f97316', 0.28, 2);
-          this.spawnParticles(pil.x, pil.y, 14, '#fb923c', 25, 85, 0.36, 2);
+          const isMirror = pil.theme === 'mirror';
+          this.spawnShockwave(pil.x, pil.y, 28, isMirror ? '#67e8f9' : '#f97316', 0.28, 2.5);
+          this.spawnParticles(pil.x, pil.y, 16, isMirror ? '#a5f3fc' : '#fb923c', 25, 92, 0.36, 2);
+          this.spawnParticles(pil.x, pil.y, 6, isMirror ? '#ffffff' : '#fef08a', 15, 64, 0.24, 1);
         }
       } else if (pil.state === 'rising') {
         pil.timer -= dt;
@@ -1361,6 +1565,7 @@ export class EffectsManager {
     }
 
     // Draw obsidian ember pillars (telegraph / rising / standing / crumbling)
+    const pillarNow = this.pillars.length > 0 ? performance.now() : 0;
     for (const pil of this.pillars) {
       const px = Math.round(pil.x);
       const py = Math.round(pil.y);
@@ -1369,45 +1574,87 @@ export class EffectsManager {
         const p = 1 - Math.max(0, pil.timer) / Math.max(0.01, pil.duration);
         ctx.save();
         ctx.fillStyle = isMirror ? 'rgba(56, 189, 248, 0.24)' : 'rgba(239, 68, 68, 0.24)';
-        fillPixelCircle(ctx, px, py, pil.radius + 2);
+        fillPixelCircle(ctx, px, py, pil.radius + 3);
         ctx.fillStyle = isMirror ? '#67e8f9' : '#fb923c';
-        drawPixelCircle(ctx, px, py, pil.radius + 2, 1, 3, 2);
+        drawPixelCircle(ctx, px, py, pil.radius + 3, 1, 3, 2);
+
+        // Cracked ground fissure lines radiating out before the monolith erupts
+        ctx.globalAlpha = 0.5 + 0.5 * p;
+        ctx.fillStyle = isMirror ? '#e0f2fe' : '#fde047';
+        ctx.beginPath();
+        for (let f = 0; f < 5; f++) {
+          const fa = f * 1.256 + (px % 7) * 0.4;
+          const len = (pil.radius + 2) * (0.4 + 0.6 * p);
+          addPixelLineToPath(
+            ctx,
+            px,
+            py,
+            px + Math.cos(fa) * len,
+            py + Math.sin(fa) * len * 0.8,
+            1
+          );
+        }
+        ctx.fill();
+
+        // Shrinking telegraph ring
+        ctx.globalAlpha = 1;
         ctx.fillStyle = isMirror ? '#e0f2fe' : '#fef08a';
-        drawPixelCircle(ctx, px, py, Math.max(2, Math.round((pil.radius + 2) * (1 - p))), 1);
+        drawPixelCircle(ctx, px, py, Math.max(2, Math.round((pil.radius + 3) * (1 - p))), 1);
         ctx.restore();
       } else {
-        const h = Math.max(3, Math.round(24 * pil.riseProgress));
-        const w = pil.radius * 2;
-        const left = px - pil.radius;
-        const top = py - h + 6;
+        const sprite = getArenaPillarSprite(isMirror, pil.state === 'rising');
+        const sw = sprite.width; // 34
+        const sh = sprite.height; // 40
+        const anchorY = py + 6;
+        const visibleH = Math.max(4, Math.round(sh * pil.riseProgress));
+        const jitterX =
+          pil.state === 'rising' || pil.state === 'crumbling'
+            ? Math.round(Math.sin(pil.timer * 85) * 1.2)
+            : 0;
+
         ctx.save();
-        // Ground shadow
-        ctx.fillStyle = 'rgba(0, 0, 0, 0.55)';
-        fillPixelCircle(ctx, px, py + 4, pil.radius + 1);
-        // Pillar body (dark obsidian stone OR faceted mirror crystal monolith)
-        ctx.fillStyle = isMirror ? '#1e293b' : '#18141c';
-        ctx.fillRect(left, top, w, h);
-        // Stepped highlight & right shade
-        ctx.fillStyle = isMirror ? '#38bdf8' : '#33293a';
-        ctx.fillRect(left + 2, top + 2, 4, Math.max(1, h - 3));
-        ctx.fillStyle = isMirror ? '#0f172a' : '#0c090e';
-        ctx.fillRect(left + w - 4, top + 2, 3, Math.max(1, h - 3));
-        // Top cap rim
-        ctx.fillStyle = isMirror ? '#67e8f9' : '#52435c';
-        ctx.fillRect(left - 1, top - 2, w + 2, 4);
-        ctx.fillStyle = isMirror ? '#f0f9ff' : '#786285';
-        ctx.fillRect(left + 1, top - 1, w - 4, 2);
-        // Glowing veins
-        ctx.fillStyle = isMirror
-          ? pil.state === 'rising' ? '#ffffff' : '#67e8f9'
-          : pil.state === 'rising' ? '#fef08a' : '#f97316';
-        if (h > 8) {
-          ctx.fillRect(px - 2, top + 5, 2, Math.max(2, h - 9));
-          ctx.fillRect(px + 2, top + 8, 1, Math.max(2, h - 12));
-        }
+        // Ground contact shadow & cracked eruption crater base
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.58)';
+        fillPixelCircle(ctx, px, py + 4, pil.radius + 3);
+
+        // Subtle molten/cyan ground seam glowing around the base
+        ctx.globalAlpha = pil.state === 'rising' ? 0.92 : 0.45 + 0.16 * Math.sin(pillarNow * 0.008 + px);
+        ctx.fillStyle = isMirror ? '#38bdf8' : '#ea580c';
+        drawPixelCircle(ctx, px, py + 4, pil.radius + 2, 1, 3, 2);
+        ctx.globalAlpha = 1;
+
+        // Rising / crumbling shock ring
         if (pil.state === 'rising') {
           ctx.fillStyle = isMirror ? '#a5f3fc' : '#fb923c';
-          drawPixelCircle(ctx, px, py + 2, pil.radius + 3, 1);
+          drawPixelCircle(ctx, px, py + 3, pil.radius + 4, 1);
+        }
+
+        // Draw monolith sprite emerging upward from floor crater (bottom-clipped at anchorY)
+        const drawX = px - Math.floor(sw / 2) + jitterX;
+        const drawY = anchorY - visibleH;
+        ctx.drawImage(sprite, 0, 0, sw, visibleH, drawX, drawY, sw, visibleH);
+
+        // Scattered small pixel rubble stones at the foot of the pillar
+        ctx.fillStyle = isMirror ? '#1e293b' : '#241c2b';
+        ctx.fillRect(px - pil.radius - 2, py + 4, 3, 2);
+        ctx.fillRect(px + pil.radius - 1, py + 5, 2, 2);
+        ctx.fillStyle = isMirror ? '#67e8f9' : '#7b658f';
+        ctx.fillRect(px - pil.radius - 2, py + 4, 2, 1);
+        ctx.fillRect(px + pil.radius - 1, py + 5, 1, 1);
+
+        // Live pulsing core twinkle inside the standing pillar's inlaid rune diamond
+        if (pil.state === 'standing') {
+          const pulse = Math.sin(pillarNow * 0.009 + px * 0.3);
+          if (pulse > 0.25) {
+            ctx.globalAlpha = 0.55 + 0.45 * pulse;
+            ctx.fillStyle = isMirror ? '#ffffff' : '#fef08a';
+            const coreY = anchorY - 19;
+            ctx.fillRect(px - 1, coreY, 3, 1);
+            ctx.fillRect(px, coreY - 1, 1, 3);
+            ctx.fillStyle = isMirror ? '#a5f3fc' : '#fb923c';
+            ctx.fillRect(px - 2, coreY, 1, 1);
+            ctx.fillRect(px + 2, coreY, 1, 1);
+          }
         }
         ctx.restore();
       }
@@ -1814,57 +2061,62 @@ export class EffectsManager {
   }
 
   renderOverlay(ctx: CanvasRenderingContext2D, lowHpActive = false, time = 0): void {
-    // Pixel shockwaves
-    for (const s of this.shockwaves) {
-      const alpha = Math.max(0, s.life / s.maxLife);
+    // Pixel shockwaves (single save/restore)
+    if (this.shockwaves.length > 0) {
       ctx.save();
-      ctx.globalAlpha = alpha;
-      ctx.fillStyle = s.color;
-      drawPixelCircle(ctx, s.x, s.y, Math.round(s.radius), Math.max(1, Math.round(s.lineWidth)));
+      for (const s of this.shockwaves) {
+        ctx.globalAlpha = Math.max(0, s.life / s.maxLife);
+        ctx.fillStyle = s.color;
+        drawPixelCircle(ctx, s.x, s.y, Math.round(s.radius), Math.max(1, Math.round(s.lineWidth)));
+      }
       ctx.restore();
     }
 
-    // Star-flash deflection & impact afterglows
-    for (const sf of this.starFlashes) {
-      const ratio = Math.max(0, sf.life / sf.maxLife);
-      const arm = Math.max(2, Math.round(sf.size * ratio));
-      const sx = Math.round(sf.x);
-      const sy = Math.round(sf.y);
+    // Star-flash deflection & impact afterglows (single save/restore)
+    if (this.starFlashes.length > 0) {
       ctx.save();
-      ctx.globalAlpha = Math.min(1, ratio * 1.25);
-      ctx.fillStyle = sf.color;
-      ctx.fillRect(sx - arm, sy, arm * 2 + 1, 1);
-      ctx.fillRect(sx, sy - arm, 1, arm * 2 + 1);
-      ctx.fillStyle = '#ffffff';
-      ctx.fillRect(sx - 1, sy - 1, 3, 3);
+      for (const sf of this.starFlashes) {
+        const ratio = Math.max(0, sf.life / sf.maxLife);
+        const arm = Math.max(2, Math.round(sf.size * ratio));
+        const sx = Math.round(sf.x);
+        const sy = Math.round(sf.y);
+        ctx.globalAlpha = Math.min(1, ratio * 1.25);
+        ctx.fillStyle = sf.color;
+        ctx.fillRect(sx - arm, sy, arm * 2 + 1, 1);
+        ctx.fillRect(sx, sy - arm, 1, arm * 2 + 1);
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(sx - 1, sy - 1, 3, 3);
+      }
       ctx.restore();
     }
 
-    // Crisp pixel particles
-    for (const p of this.particles) {
-      const alpha = Math.max(0, p.life / p.maxLife);
+    // Crisp pixel particles (single save/restore)
+    if (this.particles.length > 0) {
       ctx.save();
-      ctx.globalAlpha = alpha;
-      ctx.fillStyle = p.color;
-      ctx.fillRect(Math.round(p.x - p.size * 0.5), Math.round(p.y - p.size * 0.5), p.size, p.size);
+      for (const p of this.particles) {
+        ctx.globalAlpha = Math.max(0, p.life / p.maxLife);
+        ctx.fillStyle = p.color;
+        ctx.fillRect(Math.round(p.x - p.size * 0.5), Math.round(p.y - p.size * 0.5), p.size, p.size);
+      }
       ctx.restore();
     }
 
-    // Floating combat feedback text (pixel-sharp monospace)
-    for (const tx of this.texts) {
-      const alpha = Math.min(1, (tx.life / tx.maxLife) * 1.4);
+    // Floating combat feedback text (single save/restore + font assignment)
+    if (this.texts.length > 0) {
       ctx.save();
-      ctx.globalAlpha = alpha;
       ctx.font = '8px "Galmuri9", monospace';
       ctx.textAlign = 'center';
-      ctx.fillStyle = '#05070e';
-      ctx.fillText(tx.text, Math.round(tx.x) + 1, Math.round(tx.y) + 1);
-      ctx.fillStyle = tx.color;
-      ctx.fillText(tx.text, Math.round(tx.x), Math.round(tx.y));
+      for (const tx of this.texts) {
+        ctx.globalAlpha = Math.min(1, (tx.life / tx.maxLife) * 1.4);
+        ctx.fillStyle = '#05070e';
+        ctx.fillText(tx.text, Math.round(tx.x) + 1, Math.round(tx.y) + 1);
+        ctx.fillStyle = tx.color;
+        ctx.fillText(tx.text, Math.round(tx.x), Math.round(tx.y));
+      }
       ctx.restore();
     }
 
-    // Low-HP (1 HP) pulsing pixel crimson perimeter & dithered corner vignette
+    // Low-HP (1 HP) pulsing pixel crimson perimeter & cached dithered corner vignette
     if (lowHpActive) {
       const heartbeat = Math.pow(0.5 + 0.5 * Math.sin(time * 6.2), 1.6);
       const outerAlpha = 0.22 + 0.34 * heartbeat;
@@ -1885,21 +2137,16 @@ export class EffectsManager {
       ctx.fillRect(3, 5, 2, 260);
       ctx.fillRect(475, 5, 2, 260);
 
-      // Stepped pixel-art dithered corner danger wedges (leaves center arena unobstructed)
-      const cornerDepth = 22;
-      for (let y = 0; y < cornerDepth; y += 2) {
-        const span = cornerDepth - y;
-        for (let x = 0; x < span; x += 2) {
-          if ((x + y) % 4 !== 0) continue;
-          const fade = 1 - (x + y) / (cornerDepth * 1.1);
-          if (fade <= 0) continue;
-          ctx.globalAlpha = outerAlpha * 0.85 * fade;
-          ctx.fillRect(x, y, 2, 2);
-          ctx.fillRect(478 - x, y, 2, 2);
-          ctx.fillRect(x, 268 - y, 2, 2);
-          ctx.fillRect(478 - x, 268 - y, 2, 2);
-        }
-      }
+      // Stamp cached 22x22 dither wedge at all 4 corners (4 drawImage calls total)
+      const corner = getLowHpCornerSprite();
+      ctx.globalAlpha = outerAlpha * 0.85;
+      ctx.drawImage(corner, 0, 0);
+      ctx.scale(-1, 1);
+      ctx.drawImage(corner, -480, 0);
+      ctx.scale(1, -1);
+      ctx.drawImage(corner, -480, -270);
+      ctx.scale(-1, 1);
+      ctx.drawImage(corner, 0, -270);
       ctx.restore();
     }
 
@@ -1907,14 +2154,12 @@ export class EffectsManager {
     if (this.mirrorFinaleBorderActive) {
       const shimmer = 0.5 + 0.5 * Math.sin(time * 7.5);
       ctx.save();
-      // Deep silver-indigo outer vignette framing the mirror sanctuary
       ctx.fillStyle = 'rgba(30, 27, 75, 0.28)';
       ctx.fillRect(0, 0, 480, 30);
       ctx.fillRect(0, 250, 480, 20);
       ctx.fillRect(0, 30, 22, 220);
       ctx.fillRect(458, 30, 22, 220);
 
-      // Shimmering reflective cyan-white arena border walls
       ctx.fillStyle = '#38bdf8';
       ctx.globalAlpha = 0.55 + shimmer * 0.35;
       ctx.fillRect(21, 29, 438, 2);
@@ -1929,7 +2174,6 @@ export class EffectsManager {
       ctx.fillRect(22, 30, 1, 220);
       ctx.fillRect(457, 30, 1, 220);
 
-      // Corner diamond mirror brackets
       ctx.fillStyle = '#ffffff';
       ctx.globalAlpha = 0.78;
       ctx.fillRect(20, 28, 5, 1);
@@ -1943,26 +2187,46 @@ export class EffectsManager {
       ctx.restore();
     }
 
-    // Screen-wide branching pixel mirror crack overlay
-    for (const mc of this.mirrorCracks) {
-      const ratio = Math.max(0, mc.life / Math.max(0.01, mc.maxLife));
-      const alpha = mc.persistent ? Math.max(0.22, ratio * 0.85) : ratio * 0.9;
+    // Screen-wide branching pixel mirror crack overlay (batched: 2 fill calls per crack)
+    if (this.mirrorCracks.length > 0) {
       ctx.save();
-      for (const ray of mc.rays) {
-        let px = mc.x;
-        let py = mc.y;
-        for (const k of ray.kinks) {
-          const nx = mc.x + k.dx;
-          const ny = mc.y + k.dy;
-          ctx.globalAlpha = alpha * 0.45;
-          ctx.fillStyle = '#38bdf8';
-          drawPixelLine(ctx, px, py, nx, ny, 2);
-          ctx.globalAlpha = alpha;
-          ctx.fillStyle = '#f0f9ff';
-          drawPixelLine(ctx, px, py, nx, ny, 1);
-          px = nx;
-          py = ny;
+      for (const mc of this.mirrorCracks) {
+        const ratio = Math.max(0, mc.life / Math.max(0.01, mc.maxLife));
+        const alpha = mc.persistent ? Math.max(0.22, ratio * 0.85) : ratio * 0.9;
+
+        // Pass 1: outer glowing cyan crack
+        ctx.globalAlpha = alpha * 0.45;
+        ctx.fillStyle = '#38bdf8';
+        ctx.beginPath();
+        for (const ray of mc.rays) {
+          let px = mc.x;
+          let py = mc.y;
+          for (const k of ray.kinks) {
+            const nx = mc.x + k.dx;
+            const ny = mc.y + k.dy;
+            addPixelLineToPath(ctx, px, py, nx, ny, 2);
+            px = nx;
+            py = ny;
+          }
         }
+        ctx.fill();
+
+        // Pass 2: inner razor-sharp white crack
+        ctx.globalAlpha = alpha;
+        ctx.fillStyle = '#f0f9ff';
+        ctx.beginPath();
+        for (const ray of mc.rays) {
+          let px = mc.x;
+          let py = mc.y;
+          for (const k of ray.kinks) {
+            const nx = mc.x + k.dx;
+            const ny = mc.y + k.dy;
+            addPixelLineToPath(ctx, px, py, nx, ny, 1);
+            px = nx;
+            py = ny;
+          }
+        }
+        ctx.fill();
       }
       ctx.restore();
     }

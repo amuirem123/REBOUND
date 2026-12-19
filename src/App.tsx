@@ -73,7 +73,8 @@ export default function App() {
   const engineRef = useRef<GameEngine | null>(null);
 
   const [screen, setScreen] = useState<ScreenState>('TITLE');
-  const [hud, setHud] = useState<HudSnapshot>(INITIAL_HUD);
+  const hudRef = useRef<HudSnapshot>(INITIAL_HUD);
+  const hudListenerRef = useRef<((snapshot: HudSnapshot) => void) | null>(null);
   const [result, setResult] = useState<FightResult | null>(null);
 
   const [records, setRecords] = useState<GameRecords>(() => loadRecords());
@@ -176,7 +177,10 @@ export default function App() {
     const canvas = canvasRef.current;
     if (!canvas) return;
     const engine = new GameEngine(canvas, {
-      onHudUpdate: (snapshot) => setHud(snapshot),
+      onHudUpdate: (snapshot) => {
+        hudRef.current = snapshot;
+        hudListenerRef.current?.(snapshot);
+      },
       onFightEnd: handleFightEnd,
     });
     engine.setOptions(options);
@@ -299,7 +303,7 @@ export default function App() {
   };
 
   const handleRestartCurrent = () => {
-    if (hud.isTutorial) {
+    if (hudRef.current.isTutorial) {
       startTutorial();
       return;
     }
@@ -383,10 +387,11 @@ export default function App() {
             </div>
           )}
 
-          {/* Active Gameplay Top HUD & Cut-In */}
+          {/* Active Gameplay Top HUD & Cut-In (isolated state: zero App re-renders) */}
           {showCombatHud && (
-            <HudOverlay
-              hud={hud}
+            <LiveHudContainer
+              initialHud={hudRef.current}
+              listenerRef={hudListenerRef}
               onStartRushFromTutorial={() => startBossFight(0, true, true)}
               onExitTutorial={handleQuitToTitle}
             />
@@ -420,8 +425,8 @@ export default function App() {
         {/* Pause Overlay */}
         {screen === 'PAUSED' && (
           <PauseOverlay
-            bossName={hud.bossName}
-            isTutorial={hud.isTutorial}
+            bossName={hudRef.current.bossName}
+            isTutorial={hudRef.current.isTutorial}
             onResume={handleResume}
             onRestart={handleRestartCurrent}
             onOpenOptions={() => {
@@ -472,5 +477,37 @@ export default function App() {
         )}
       </div>
     </main>
+  );
+}
+
+function LiveHudContainer({
+  initialHud,
+  listenerRef,
+  onStartRushFromTutorial,
+  onExitTutorial,
+}: {
+  initialHud: HudSnapshot;
+  listenerRef: { current: ((snapshot: HudSnapshot) => void) | null };
+  onStartRushFromTutorial: () => void;
+  onExitTutorial: () => void;
+}) {
+  const [liveHud, setLiveHud] = useState<HudSnapshot>(initialHud);
+
+  useEffect(() => {
+    setLiveHud(initialHud);
+    listenerRef.current = setLiveHud;
+    return () => {
+      if (listenerRef.current === setLiveHud) {
+        listenerRef.current = null;
+      }
+    };
+  }, [initialHud, listenerRef]);
+
+  return (
+    <HudOverlay
+      hud={liveHud}
+      onStartRushFromTutorial={onStartRushFromTutorial}
+      onExitTutorial={onExitTutorial}
+    />
   );
 }

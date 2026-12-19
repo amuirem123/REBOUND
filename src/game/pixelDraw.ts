@@ -1,20 +1,22 @@
-// Crisp integer-grid pixel rasterizers (replaces smooth Canvas2D vector arcs/lines)
+// Crisp integer-grid pixel rasterizers batched into single Canvas2D fill paths for high FPS
 
-const circleCache = new Map<number, Array<[number, number]>>();
-const ellipseCache = new Map<string, Array<[number, number]>>();
+const MAX_CIRCLE_CACHE = 260;
+const circleCache = new Map<number, Int16Array>();
+const ellipseCache = new Map<string, Int16Array>();
 
-function getCirclePoints(r: number): Array<[number, number]> {
+function getCirclePoints(r: number): Int16Array {
   const ir = Math.max(1, Math.round(r));
   const cached = circleCache.get(ir);
   if (cached) return cached;
 
-  const seen = new Set<string>();
-  const pts: Array<[number, number]> = [];
+  const seen = new Set<number>();
+  const raw: number[] = [];
+  const angles: Array<{ dx: number; dy: number; a: number }> = [];
   const add = (dx: number, dy: number) => {
-    const key = `${dx},${dy}`;
+    const key = (dx + 1024) * 2048 + (dy + 1024);
     if (!seen.has(key)) {
       seen.add(key);
-      pts.push([dx, dy]);
+      angles.push({ dx, dy, a: Math.atan2(dy, dx) });
     }
   };
 
@@ -40,34 +42,51 @@ function getCirclePoints(r: number): Array<[number, number]> {
   }
 
   // Sort clockwise so dashes flow seamlessly around the perimeter
-  pts.sort((a, b) => Math.atan2(a[1], a[0]) - Math.atan2(b[1], b[0]));
-  circleCache.set(ir, pts);
-  return pts;
+  angles.sort((p, q) => p.a - q.a);
+  for (let i = 0; i < angles.length; i++) {
+    raw.push(angles[i].dx, angles[i].dy);
+  }
+  const packed = new Int16Array(raw);
+  if (circleCache.size >= MAX_CIRCLE_CACHE) {
+    const oldestKey = circleCache.keys().next().value;
+    if (oldestKey !== undefined) circleCache.delete(oldestKey);
+  }
+  circleCache.set(ir, packed);
+  return packed;
 }
 
-function getEllipsePoints(rx: number, ry: number): Array<[number, number]> {
+function getEllipsePoints(rx: number, ry: number): Int16Array {
   const irx = Math.max(1, Math.round(rx));
   const iry = Math.max(1, Math.round(ry));
   const cacheKey = `${irx}x${iry}`;
   const cached = ellipseCache.get(cacheKey);
   if (cached) return cached;
 
-  const seen = new Set<string>();
-  const pts: Array<[number, number]> = [];
+  const seen = new Set<number>();
+  const angles: Array<{ dx: number; dy: number; a: number }> = [];
   const steps = Math.max(32, (irx + iry) * 5);
   for (let i = 0; i < steps; i++) {
     const a = (i / steps) * Math.PI * 2;
     const dx = Math.round(Math.cos(a) * irx);
     const dy = Math.round(Math.sin(a) * iry);
-    const key = `${dx},${dy}`;
+    const key = (dx + 1024) * 2048 + (dy + 1024);
     if (!seen.has(key)) {
       seen.add(key);
-      pts.push([dx, dy]);
+      angles.push({ dx, dy, a });
     }
   }
-  pts.sort((a, b) => Math.atan2(a[1], a[0]) - Math.atan2(b[1], b[0]));
-  ellipseCache.set(cacheKey, pts);
-  return pts;
+  angles.sort((p, q) => p.a - q.a);
+  const packed = new Int16Array(angles.length * 2);
+  for (let i = 0; i < angles.length; i++) {
+    packed[i * 2] = angles[i].dx;
+    packed[i * 2 + 1] = angles[i].dy;
+  }
+  if (ellipseCache.size >= 120) {
+    const oldestKey = ellipseCache.keys().next().value;
+    if (oldestKey !== undefined) ellipseCache.delete(oldestKey);
+  }
+  ellipseCache.set(cacheKey, packed);
+  return packed;
 }
 
 export function drawPixelCircle(
@@ -87,21 +106,33 @@ export function drawPixelCircle(
 
   const rings = Math.max(1, Math.round(thickness));
   const period = dashOn + dashOff;
+  const phase = Math.floor(phaseOffset);
 
-  for (let t = 0; t < rings; t++) {
-    const ringR = ir - t;
-    if (ringR <= 0) break;
-    const pts = getCirclePoints(ringR);
-    const len = pts.length;
-    for (let i = 0; i < len; i++) {
-      if (period > 0) {
-        const idx = (((i + Math.floor(phaseOffset)) % period) + period) % period;
+  ctx.beginPath();
+  if (period > 0) {
+    for (let t = 0; t < rings; t++) {
+      const ringR = ir - t;
+      if (ringR <= 0) break;
+      const pts = getCirclePoints(ringR);
+      const count = pts.length >> 1;
+      for (let i = 0; i < count; i++) {
+        const idx = (((i + phase) % period) + period) % period;
         if (idx >= dashOn) continue;
+        ctx.rect(ix + pts[i * 2], iy + pts[i * 2 + 1], 1, 1);
       }
-      const [dx, dy] = pts[i];
-      ctx.fillRect(ix + dx, iy + dy, 1, 1);
+    }
+  } else {
+    for (let t = 0; t < rings; t++) {
+      const ringR = ir - t;
+      if (ringR <= 0) break;
+      const pts = getCirclePoints(ringR);
+      const len = pts.length;
+      for (let i = 0; i < len; i += 2) {
+        ctx.rect(ix + pts[i], iy + pts[i + 1], 1, 1);
+      }
     }
   }
+  ctx.fill();
 }
 
 export function fillPixelCircle(
@@ -115,10 +146,13 @@ export function fillPixelCircle(
   const ir = Math.round(radius);
   if (ir <= 0) return;
 
+  const rSq = ir * ir;
+  ctx.beginPath();
   for (let dy = -ir; dy <= ir; dy++) {
-    const halfW = Math.floor(Math.sqrt(ir * ir - dy * dy));
-    ctx.fillRect(ix - halfW, iy + dy, halfW * 2 + 1, 1);
+    const halfW = Math.floor(Math.sqrt(rSq - dy * dy));
+    ctx.rect(ix - halfW, iy + dy, halfW * 2 + 1, 1);
   }
+  ctx.fill();
 }
 
 export function drawPixelEllipse(
@@ -134,18 +168,30 @@ export function drawPixelEllipse(
   const ix = Math.round(cx);
   const iy = Math.round(cy);
   const pts = getEllipsePoints(rx, ry);
+  const count = pts.length >> 1;
   const period = dashOn + dashOff;
-  for (let i = 0; i < pts.length; i++) {
-    if (period > 0) {
-      const idx = (((i + Math.floor(phaseOffset)) % period) + period) % period;
+  const phase = Math.floor(phaseOffset);
+
+  ctx.beginPath();
+  if (period > 0) {
+    for (let i = 0; i < count; i++) {
+      const idx = (((i + phase) % period) + period) % period;
       if (idx >= dashOn) continue;
+      ctx.rect(ix + pts[i * 2], iy + pts[i * 2 + 1], 1, 1);
     }
-    const [dx, dy] = pts[i];
-    ctx.fillRect(ix + dx, iy + dy, 1, 1);
+  } else {
+    for (let i = 0; i < pts.length; i += 2) {
+      ctx.rect(ix + pts[i], iy + pts[i + 1], 1, 1);
+    }
   }
+  ctx.fill();
 }
 
-export function drawPixelLine(
+/**
+ * Adds a crisp Bresenham integer-grid line to the caller's active Canvas2D path
+ * (merging horizontal & vertical runs for far fewer rect calls).
+ */
+export function addPixelLineToPath(
   ctx: CanvasRenderingContext2D,
   x0: number,
   y0: number,
@@ -170,16 +216,69 @@ export function drawPixelLine(
   const size = Math.max(1, Math.round(thickness));
   const half = Math.floor(size / 2);
   const period = dashOn + dashOff;
+  const phase = Math.floor(phaseOffset);
+
+  // Fast path: axis-aligned solid line -> single rect
+  if (period === 0 && (dx === 0 || dy === 0)) {
+    const minX = Math.min(ix0, ix1) - half;
+    const minY = Math.min(iy0, iy1) - half;
+    ctx.rect(minX, minY, dx + size, dy + size);
+    return;
+  }
+
   let step = 0;
+  let runStartX = 0;
+  let runStartY = 0;
+  let runEndX = 0;
+  let runEndY = 0;
+  let inRun = false;
+
+  const flushRun = () => {
+    if (!inRun) return;
+    const minX = Math.min(runStartX, runEndX) - half;
+    const minY = Math.min(runStartY, runEndY) - half;
+    ctx.rect(minX, minY, Math.abs(runEndX - runStartX) + size, Math.abs(runEndY - runStartY) + size);
+    inRun = false;
+  };
 
   while (true) {
     let visible = true;
     if (period > 0) {
-      const idx = (((step + Math.floor(phaseOffset)) % period) + period) % period;
+      const idx = (((step + phase) % period) + period) % period;
       visible = idx < dashOn;
     }
+
     if (visible) {
-      ctx.fillRect(ix0 - half, iy0 - half, size, size);
+      if (!inRun) {
+        runStartX = ix0;
+        runStartY = iy0;
+        runEndX = ix0;
+        runEndY = iy0;
+        inRun = true;
+      } else if (ix0 === runEndX || iy0 === runEndY) {
+        // Extend straight horizontal or vertical span
+        if (runStartX === runEndX && ix0 === runEndX) {
+          runEndY = iy0;
+        } else if (runStartY === runEndY && iy0 === runEndY) {
+          runEndX = ix0;
+        } else {
+          flushRun();
+          runStartX = ix0;
+          runStartY = iy0;
+          runEndX = ix0;
+          runEndY = iy0;
+          inRun = true;
+        }
+      } else {
+        flushRun();
+        runStartX = ix0;
+        runStartY = iy0;
+        runEndX = ix0;
+        runEndY = iy0;
+        inRun = true;
+      }
+    } else {
+      flushRun();
     }
 
     if (ix0 === ix1 && iy0 === iy1) break;
@@ -194,6 +293,23 @@ export function drawPixelLine(
     }
     step++;
   }
+  flushRun();
+}
+
+export function drawPixelLine(
+  ctx: CanvasRenderingContext2D,
+  x0: number,
+  y0: number,
+  x1: number,
+  y1: number,
+  thickness = 1,
+  dashOn = 0,
+  dashOff = 0,
+  phaseOffset = 0
+): void {
+  ctx.beginPath();
+  addPixelLineToPath(ctx, x0, y0, x1, y1, thickness, dashOn, dashOff, phaseOffset);
+  ctx.fill();
 }
 
 export function drawPixelPolygon(
@@ -204,11 +320,13 @@ export function drawPixelPolygon(
 ): void {
   if (vertices.length < 2) return;
   const count = closed ? vertices.length : vertices.length - 1;
+  ctx.beginPath();
   for (let i = 0; i < count; i++) {
     const [x0, y0] = vertices[i];
     const [x1, y1] = vertices[(i + 1) % vertices.length];
-    drawPixelLine(ctx, x0, y0, x1, y1, thickness);
+    addPixelLineToPath(ctx, x0, y0, x1, y1, thickness);
   }
+  ctx.fill();
 }
 
 const BAYER_4X4 = [
@@ -235,6 +353,7 @@ export function drawDitheredCircle(
   if (ir <= 0) return;
 
   const rSq = ir * ir;
+  ctx.beginPath();
   for (let dy = -ir; dy <= ir; dy++) {
     const py = iy + dy;
     const row = BAYER_4X4[((py % 4) + 4) % 4];
@@ -245,9 +364,9 @@ export function drawDitheredCircle(
       const falloff = Math.max(0, 1 - Math.sqrt(distSq) / ir) * density;
       const threshold = (row[((px % 4) + 4) % 4] + 0.5) / 16;
       if (falloff >= threshold) {
-        ctx.fillRect(px, py, 1, 1);
+        ctx.rect(px, py, 1, 1);
       }
     }
   }
+  ctx.fill();
 }
-
