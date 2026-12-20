@@ -6,6 +6,7 @@ import {
   drawPixelPolygon,
   fillPixelCircle,
 } from './pixelDraw';
+import { GAME_WIDTH } from './types';
 
 export interface Particle {
   x: number;
@@ -85,6 +86,38 @@ export interface IcePillar {
   duration: number;
   fallHeight: number;
   theme?: 'mirror';
+}
+
+export const ICE_WALL_SEGMENTS = 7;
+
+export interface IceWall {
+  side: 'left' | 'right';
+  x: number;
+  startX: number;
+  targetX: number;
+  width: number;
+  yTop: number;
+  yBottom: number;
+  state: 'telegraph' | 'closing';
+  timer: number;
+  duration: number;
+  weakIndex: number;
+  weakHp: number;
+  weakMaxHp: number;
+  weakBroken: boolean;
+  weakFlashTimer: number;
+  pulseTime: number;
+}
+
+export function getIceWallSegmentBounds(
+  yTop: number,
+  yBottom: number,
+  index: number
+): [number, number] {
+  const h = yBottom - yTop;
+  const sTop = Math.round(yTop + (index * h) / ICE_WALL_SEGMENTS);
+  const sBot = Math.round(yTop + ((index + 1) * h) / ICE_WALL_SEGMENTS);
+  return [sTop, sBot];
 }
 
 export interface MagneticField {
@@ -579,6 +612,7 @@ export class EffectsManager {
   hazards: HazardZone[] = [];
   pillars: ArenaPillar[] = [];
   icePillars: IcePillar[] = [];
+  iceWalls: IceWall[] = [];
   magneticField: MagneticField | null = null;
   voidRifts: VoidRift[] = [];
   blackHole: BlackHole | null = null;
@@ -605,6 +639,7 @@ export class EffectsManager {
     this.hazards.length = 0;
     this.pillars.length = 0;
     this.icePillars.length = 0;
+    this.iceWalls.length = 0;
     this.magneticField = null;
     this.voidRifts.length = 0;
     this.blackHole = null;
@@ -782,9 +817,17 @@ export class EffectsManager {
     });
   }
 
-  update(dt: number): { iceLanded: number; iceShattered: number; blackHoleSwallowed: boolean } {
+  update(dt: number): {
+    iceLanded: number;
+    iceShattered: number;
+    blackHoleSwallowed: boolean;
+    iceWallErupted: boolean;
+    iceWallSlammed: boolean;
+  } {
     let iceLanded = 0;
     let iceShattered = 0;
+    let iceWallErupted = false;
+    let iceWallSlammed = false;
     let blackHoleSwallowed = false;
     if (this.shakeTime > 0) {
       this.shakeTime = Math.max(0, this.shakeTime - dt);
@@ -989,6 +1032,82 @@ export class EffectsManager {
           this.spawnParticles(ip.x, ip.y, 12, isMirror ? '#818cf8' : '#38bdf8', 30, 95, 0.35, 2);
           this.spawnStarFlash(ip.x, ip.y, 10, '#ffffff', 0.22);
           this.icePillars.splice(i, 1);
+        }
+      }
+    }
+
+    for (let i = this.iceWalls.length - 1; i >= 0; i--) {
+      const iw = this.iceWalls[i];
+      iw.pulseTime += dt;
+      if (iw.weakFlashTimer > 0) {
+        iw.weakFlashTimer = Math.max(0, iw.weakFlashTimer - dt);
+      }
+      iw.timer -= dt;
+
+      if (iw.state === 'telegraph') {
+        if (iw.timer <= 0) {
+          iw.state = 'closing';
+          iw.duration = 4.8;
+          iw.timer = 4.8;
+          iceWallErupted = true;
+          this.spawnShockwave(iw.x, (iw.yTop + iw.yBottom) * 0.5, 36, '#bae6fd', 0.28, 2);
+          for (let s = 0; s < ICE_WALL_SEGMENTS; s++) {
+            const [sTop, sBot] = getIceWallSegmentBounds(iw.yTop, iw.yBottom, s);
+            const sy = (sTop + sBot) * 0.5;
+            this.spawnDirectionalParticles(
+              iw.x,
+              sy,
+              iw.side === 'left' ? 1 : -1,
+              0,
+              1.1,
+              4,
+              s === iw.weakIndex ? '#fef08a' : '#bae6fd',
+              26,
+              76,
+              0.3,
+              2
+            );
+          }
+        }
+      } else {
+        const p = 1 - Math.max(0, iw.timer / Math.max(0.01, iw.duration));
+        iw.x = iw.startX + (iw.targetX - iw.startX) * p;
+        // Trailing frost dust scraped along the floor as the ice wall advances
+        if (Math.random() < dt * 16) {
+          const edgeX = iw.side === 'left' ? iw.x - iw.width * 0.4 : iw.x + iw.width * 0.4;
+          const ry = iw.yTop + Math.random() * (iw.yBottom - iw.yTop);
+          this.spawnParticles(
+            edgeX,
+            ry,
+            1,
+            Math.random() < 0.4 ? '#ffffff' : '#7dd3fc',
+            6,
+            24,
+            0.26,
+            1
+          );
+        }
+        if (iw.timer <= 0) {
+          iw.x = iw.targetX;
+          iceWallSlammed = true;
+          for (let s = 0; s < ICE_WALL_SEGMENTS; s++) {
+            if (s === iw.weakIndex && iw.weakBroken) continue;
+            const [sTop, sBot] = getIceWallSegmentBounds(iw.yTop, iw.yBottom, s);
+            const sy = (sTop + sBot) * 0.5;
+            this.spawnParticles(
+              iw.x,
+              sy,
+              5,
+              Math.random() < 0.45 ? '#e0f2fe' : '#38bdf8',
+              32,
+              118,
+              0.38,
+              2
+            );
+          }
+          this.spawnShockwave(GAME_WIDTH * 0.5, (iw.yTop + iw.yBottom) * 0.5, 64, '#e0f2fe', 0.34, 2.5);
+          this.spawnStarFlash(GAME_WIDTH * 0.5, (iw.yTop + iw.yBottom) * 0.5, 16, '#ffffff', 0.28);
+          this.iceWalls.splice(i, 1);
         }
       }
     }
@@ -1199,7 +1318,7 @@ export class EffectsManager {
       }
       tx.y += tx.vy * dt;
     }
-    return { iceLanded, iceShattered, blackHoleSwallowed };
+    return { iceLanded, iceShattered, blackHoleSwallowed, iceWallErupted, iceWallSlammed };
   }
 
   updateAmbient(dt: number, bossId: number, bossPhase: number): void {
@@ -2058,6 +2177,374 @@ export class EffectsManager {
       drawPixelLine(ctx, r.x, r.y, r.x2, r.y2, 1);
       ctx.restore();
     }
+
+    // Frost Witch closing ice wall floor telegraph lanes & frost drag tracks
+    if (this.iceWalls.length > 0) {
+      ctx.save();
+      for (const iw of this.iceWalls) {
+        const halfW = Math.round(iw.width * 0.5);
+        const cx = Math.round(iw.x);
+        const yTop = Math.round(iw.yTop);
+        const h = Math.round(iw.yBottom - iw.yTop);
+        const [weakTop, weakBot] = getIceWallSegmentBounds(iw.yTop, iw.yBottom, iw.weakIndex);
+        const dir = iw.side === 'left' ? 1 : -1;
+
+        if (iw.state === 'telegraph') {
+          const p = 1 - Math.max(0, iw.timer / Math.max(0.01, iw.duration));
+          const flash = iw.timer <= 0.22 && Math.floor(iw.timer * 32) % 2 === 0;
+          // Deep chilled edge bed where the ice wall will erupt
+          ctx.fillStyle = flash
+            ? 'rgba(224,242,254,0.5)'
+            : `rgba(14,116,144,${(0.24 + p * 0.28).toFixed(2)})`;
+          ctx.fillRect(cx - halfW - 1, yTop, iw.width + 2, h);
+          ctx.fillStyle = `rgba(186,230,253,${(0.12 + p * 0.22).toFixed(2)})`;
+          ctx.fillRect(cx - halfW + 2, yTop, iw.width - 4, h);
+          // Weak-spot lane hint in pale amber
+          ctx.fillStyle = flash ? 'rgba(254,240,138,0.55)' : 'rgba(253,224,71,0.24)';
+          ctx.fillRect(cx - halfW, weakTop, iw.width, weakBot - weakTop);
+          // Animated horizontal frost chevron sweeps showing inward travel direction
+          for (let row = 0; row < 5; row++) {
+            const ay = Math.round(yTop + 20 + row * 45);
+            const slide = Math.round(p * 18) * dir;
+            const ax = cx + dir * (halfW + 4) + slide;
+            ctx.fillStyle = flash ? '#ffffff' : '#bae6fd';
+            ctx.fillRect(ax, ay, 2, 1);
+            ctx.fillRect(ax - dir * 2, ay - 2, 2, 1);
+            ctx.fillRect(ax - dir * 2, ay + 2, 2, 1);
+            ctx.fillStyle = 'rgba(56,189,248,0.55)';
+            ctx.fillRect(ax - dir * 5, ay - 1, 2, 3);
+          }
+          // Glowing jagged eruption line
+          ctx.fillStyle = flash ? '#ffffff' : '#7dd3fc';
+          const edgeX = iw.side === 'left' ? cx + halfW : cx - halfW - 1;
+          ctx.fillRect(edgeX, yTop, 1, h);
+        } else {
+          // Scraped frosted floor path behind the advancing wall with faint crystalline score lines
+          const trailX = iw.side === 'left' ? Math.round(iw.startX - halfW) : cx + halfW;
+          const trailW = Math.max(0, Math.round(Math.abs(iw.x - iw.startX)));
+          ctx.fillStyle = 'rgba(14,116,144,0.12)';
+          ctx.fillRect(trailX, yTop, trailW, h);
+          ctx.fillStyle = 'rgba(125,211,252,0.11)';
+          for (let r = 0; r < ICE_WALL_SEGMENTS; r++) {
+            const [sTop, sBot] = getIceWallSegmentBounds(iw.yTop, iw.yBottom, r);
+            ctx.fillRect(trailX, sTop + 4, trailW, 1);
+            ctx.fillRect(trailX, sBot - 6, trailW, 1);
+          }
+          // Subtle glowing clear corridor hint on the floor behind a shattered weak gap
+          if (iw.weakBroken) {
+            ctx.fillStyle = 'rgba(254,240,138,0.09)';
+            ctx.fillRect(trailX, weakTop + 3, trailW, weakBot - weakTop - 6);
+            ctx.fillStyle = 'rgba(254,240,138,0.22)';
+            const arrowX = cx + dir * 2;
+            const midY = Math.round((weakTop + weakBot) * 0.5);
+            ctx.fillRect(arrowX - dir * 2, midY, 2, 1);
+            ctx.fillRect(arrowX, midY - 1, 2, 1);
+            ctx.fillRect(arrowX, midY + 1, 2, 1);
+          }
+          // Rising chilled floor haze just in front of the advancing glacier edge
+          const hazeX = iw.side === 'left' ? cx + halfW : cx - halfW - 6;
+          ctx.fillStyle = 'rgba(186,230,253,0.13)';
+          ctx.fillRect(hazeX, yTop, 6, h);
+
+          // Center crush seam line intensifying as the walls converge
+          if (iw.side === 'left') {
+            const p = 1 - Math.max(0, iw.timer / Math.max(0.01, iw.duration));
+            const seamAlpha = 0.16 + p * 0.5;
+            const seamX = Math.round(GAME_WIDTH * 0.5);
+            ctx.fillStyle = `rgba(186,230,253,${seamAlpha.toFixed(2)})`;
+            for (let y = yTop; y < yTop + h; y += 8) {
+              ctx.fillRect(seamX, y, 1, 5);
+            }
+            if (p > 0.65) {
+              ctx.fillStyle = `rgba(255,255,255,${((p - 0.65) * 0.85).toFixed(2)})`;
+              ctx.fillRect(seamX, yTop, 1, h);
+            }
+          }
+        }
+      }
+      ctx.restore();
+    }
+  }
+
+  renderIceWalls(ctx: CanvasRenderingContext2D): void {
+    if (this.iceWalls.length === 0) return;
+    ctx.save();
+    for (const iw of this.iceWalls) {
+      if (iw.state !== 'closing') continue;
+      const halfW = Math.round(iw.width * 0.5);
+      const wx = Math.round(iw.x - halfW);
+      const w = iw.width;
+      const dir = iw.side === 'left' ? 1 : -1;
+      const innerEdge = iw.side === 'left' ? wx + w - 1 : wx;
+      const outerEdge = iw.side === 'left' ? wx : wx + w - 1;
+      const pulse = Math.sin(iw.pulseTime * 11) * 0.5 + 0.5;
+      const urgent = iw.timer <= 1.2;
+      const sheenY = Math.round(
+        iw.yTop + ((iw.pulseTime * 95 + (iw.side === 'right' ? 90 : 0)) % (iw.yBottom - iw.yTop + 40)) - 20
+      );
+
+      for (let s = 0; s < ICE_WALL_SEGMENTS; s++) {
+        const [sTop, sBot] = getIceWallSegmentBounds(iw.yTop, iw.yBottom, s);
+        const sh = sBot - sTop;
+        const isWeak = s === iw.weakIndex;
+        const isCap = s === 0 || s === ICE_WALL_SEGMENTS - 1;
+
+        if (isWeak && iw.weakBroken) {
+          // Detailed jagged broken ice stumps + hanging crystalline teeth flanking the escape gap
+          const drawStump = (yEdge: number, growDir: 1 | -1) => {
+            ctx.fillStyle = '#062036';
+            ctx.fillRect(wx, yEdge, w, growDir * 3);
+            ctx.fillStyle = '#0284c7';
+            ctx.fillRect(wx + 1, yEdge, w - 2, growDir * 2);
+            ctx.fillStyle = '#7dd3fc';
+            ctx.fillRect(wx + 2, yEdge + growDir * 2, 2, growDir * 2);
+            ctx.fillRect(wx + 6, yEdge + growDir * 2, 3, growDir * 1);
+            ctx.fillRect(wx + w - 4, yEdge + growDir * 2, 2, growDir * 2);
+            ctx.fillStyle = '#e0f2fe';
+            ctx.fillRect(wx + 2, yEdge + growDir * 3, 1, 1);
+            ctx.fillRect(wx + w - 4, yEdge + growDir * 3, 1, 1);
+          };
+          drawStump(sTop, 1);
+          drawStump(sBot, -1);
+          // Pale shattered frost rim peeking onto the floor
+          ctx.fillStyle = 'rgba(224,242,254,0.22)';
+          ctx.fillRect(wx + 2, sTop + 4, w - 4, sh - 8);
+          continue;
+        }
+
+        // Cast shadow projected onto the arena floor ahead of the moving glacier
+        const shX = iw.side === 'left' ? wx + w : wx - 5;
+        ctx.fillStyle = 'rgba(2,6,23,0.48)';
+        ctx.fillRect(shX, sTop + 1, iw.side === 'left' ? 3 : 5, sh - 1);
+        ctx.fillStyle = 'rgba(2,6,23,0.24)';
+        ctx.fillRect(iw.side === 'left' ? wx + w + 3 : wx - 7, sTop + 2, 2, sh - 2);
+
+        if (isWeak) {
+          const hitFlash = iw.weakFlashTimer > 0;
+          const damage = iw.weakMaxHp - iw.weakHp;
+          // Subtle jitter as the weak crystal nears shattering (1-2 HP left)
+          const shakeX =
+            !hitFlash && iw.weakHp <= 2 && Math.floor(iw.pulseTime * 36) % 2 === 0
+              ? iw.side === 'left' ? -1 : 1
+              : 0;
+          const bx = wx + shakeX;
+          const midY = Math.round((sTop + sBot) * 0.5);
+
+          // Soft warm fractured aura peeking out so the player spots the weak slab immediately
+          ctx.fillStyle = hitFlash
+            ? 'rgba(255,255,255,0.45)'
+            : `rgba(250,204,21,${(0.14 + pulse * 0.14 + damage * 0.03).toFixed(2)})`;
+          ctx.fillRect(bx - 2, sTop - 1, w + 4, sh + 2);
+
+          // Deep outline + recessed beveled crystal body
+          ctx.fillStyle = hitFlash ? '#ffffff' : '#082f49';
+          ctx.fillRect(bx, sTop, w, sh);
+          ctx.fillStyle = hitFlash ? '#ffffff' : '#0369a1';
+          ctx.fillRect(bx + 1, sTop + 1, w - 2, sh - 2);
+
+          // Multi-faceted inner glass planes (lightens as cracks let inner energy bleed out)
+          ctx.fillStyle = hitFlash ? '#ffffff' : damage >= 3 ? '#7dd3fc' : '#0ea5e9';
+          ctx.fillRect(bx + 2, sTop + 2, w - 4, sh - 4);
+          ctx.fillStyle = hitFlash ? '#ffffff' : damage >= 2 ? '#e0f2fe' : '#bae6fd';
+          ctx.fillRect(bx + 3, sTop + 3, w - 7, Math.floor((sh - 6) * 0.52));
+          ctx.fillStyle = hitFlash ? '#ffffff' : '#38bdf8';
+          ctx.fillRect(bx + 3, midY + 1, w - 6, Math.floor((sh - 8) * 0.45));
+
+          // Ornate pulsing amber-gold crystal frame marking it as breakable
+          ctx.fillStyle = hitFlash ? '#ffffff' : pulse > 0.45 ? '#fef08a' : '#f59e0b';
+          ctx.fillRect(bx, sTop, w, 1);
+          ctx.fillRect(bx, sBot - 1, w, 1);
+          ctx.fillRect(bx, sTop, 1, sh);
+          ctx.fillRect(bx + w - 1, sTop, 1, sh);
+          // Chamfered corner studs
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(bx + 1, sTop + 1, 2, 1);
+          ctx.fillRect(bx + w - 3, sTop + 1, 2, 1);
+          ctx.fillRect(bx + 1, sBot - 2, 2, 1);
+          ctx.fillRect(bx + w - 3, sBot - 2, 2, 1);
+
+          // Progressive deep spiderweb cracks with glowing inner energy seams
+          const crackDark = hitFlash ? '#ffffff' : '#082f49';
+          const crackGlow = damage >= 3 ? '#ffffff' : '#fef08a';
+          // Primary zigzag fault line
+          ctx.fillStyle = crackDark;
+          ctx.fillRect(bx + 1, midY - 1, 4, 2);
+          ctx.fillRect(bx + 4, midY, 5, 2);
+          ctx.fillRect(bx + 8, midY - 2, 5, 2);
+          ctx.fillStyle = crackGlow;
+          ctx.fillRect(bx + 2, midY, 3, 1);
+          ctx.fillRect(bx + 5, midY + 1, 3, 1);
+          ctx.fillRect(bx + 9, midY - 1, 3, 1);
+
+          if (damage >= 1) {
+            ctx.fillStyle = crackDark;
+            ctx.fillRect(bx + 4, midY - 7, 1, 6);
+            ctx.fillRect(bx + 3, midY - 10, 2, 3);
+            ctx.fillStyle = crackGlow;
+            ctx.fillRect(bx + 5, midY - 6, 1, 4);
+          }
+          if (damage >= 2) {
+            ctx.fillStyle = crackDark;
+            ctx.fillRect(bx + 8, midY + 2, 1, 6);
+            ctx.fillRect(bx + 9, midY + 7, 2, 4);
+            ctx.fillStyle = crackGlow;
+            ctx.fillRect(bx + 9, midY + 2, 1, 4);
+          }
+          if (damage >= 3) {
+            ctx.fillStyle = crackDark;
+            ctx.fillRect(bx + 2, midY + 3, 5, 1);
+            ctx.fillRect(bx + 6, midY - 9, 4, 1);
+            ctx.fillStyle = '#fef9c3';
+            ctx.fillRect(bx + 3, midY + 4, 3, 1);
+            ctx.fillRect(bx + 7, midY - 8, 2, 1);
+          }
+          if (damage >= 4) {
+            // Nearly shattered — blinding core energy bursting through wide fissures
+            ctx.fillStyle = '#fef08a';
+            ctx.fillRect(bx + 2, midY - 2, w - 4, 4);
+            ctx.fillStyle = '#ffffff';
+            ctx.fillRect(bx + 1, midY - 1, w - 2, 2);
+            ctx.fillRect(bx + 5, sTop + 2, 3, sh - 4);
+          }
+
+          // Pulsing core crystal glint
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(bx + 6, midY - 1, 2, 2);
+
+          // Inward-facing animated target chevron guiding player fire
+          const chevShift = Math.round(pulse * 1.6) * dir;
+          const rx = (iw.side === 'left' ? bx + w + 4 : bx - 5) + chevShift;
+          ctx.fillStyle = pulse > 0.45 ? '#fef08a' : '#ffffff';
+          ctx.fillRect(rx, midY, 1, 1);
+          ctx.fillRect(rx + dir, midY - 1, 1, 1);
+          ctx.fillRect(rx + dir, midY + 1, 1, 1);
+          ctx.fillRect(rx + dir * 2, midY - 2, 1, 1);
+          ctx.fillRect(rx + dir * 2, midY + 2, 1, 1);
+
+          // Compact framed 5-pip durability gauge tucked along the outer edge
+          const pipX = iw.side === 'left' ? bx - 4 : bx + w + 1;
+          const totalPipH = iw.weakMaxHp * 4 + 1;
+          const pipStartY = Math.round(midY - totalPipH * 0.5);
+          ctx.fillStyle = 'rgba(2,6,23,0.85)';
+          ctx.fillRect(pipX - 1, pipStartY - 1, 4, totalPipH + 2);
+          for (let pIdx = 0; pIdx < iw.weakMaxHp; pIdx++) {
+            const py = pipStartY + 1 + pIdx * 4;
+            const alive = pIdx < iw.weakHp;
+            ctx.fillStyle = alive
+              ? iw.weakHp <= 2 ? '#fde047' : '#e0f2fe'
+              : '#1e293b';
+            ctx.fillRect(pipX, py, 2, 3);
+            if (alive) {
+              ctx.fillStyle = '#ffffff';
+              ctx.fillRect(pipX, py, 1, 1);
+            }
+          }
+        } else {
+          // Solid multi-faceted dark-fantasy glacier rampart block
+          // 1. Deep dark obsidian-frost outline
+          ctx.fillStyle = '#062036';
+          ctx.fillRect(wx, sTop, w, sh);
+
+          // 2. Deep cobalt-glacier body
+          ctx.fillStyle = '#0c4a6e';
+          ctx.fillRect(wx + 1, sTop + 1, w - 2, sh - 2);
+
+          // 3. Stepped internal crystal facets (alternating orientation per block!)
+          const flip = s % 2 === 0;
+          ctx.fillStyle = '#0369a1';
+          ctx.fillRect(wx + 1, sTop + 1, w - 3, Math.floor(sh * 0.62));
+          ctx.fillStyle = '#0284c7';
+          ctx.fillRect(
+            wx + (flip ? 2 : 3),
+            sTop + 2,
+            w - 5,
+            Math.floor(sh * 0.52)
+          );
+          // Secondary bright tilted facet shard
+          ctx.fillStyle = '#38bdf8';
+          const shardTop = flip ? sTop + 2 : sTop + 9;
+          ctx.fillRect(wx + 2, shardTop, w - 6, 6);
+          ctx.fillRect(wx + 3, shardTop + 6, w - 8, 4);
+          ctx.fillRect(wx + 4, shardTop + 10, w - 10, 2);
+
+          // 4. Diagonal crystalline cleavage veins unique to each segment
+          ctx.fillStyle = '#082f49';
+          const vY = sTop + (flip ? 14 : 8);
+          drawPixelLine(ctx, wx + 2, vY, wx + w - 3, vY + (flip ? 6 : -4), 1);
+          ctx.fillStyle = '#7dd3fc';
+          drawPixelLine(ctx, wx + 2, vY - 1, wx + w - 3, vY + (flip ? 5 : -5), 1);
+
+          // 5. Crisp frost snow-cap top highlight & dark underside mortar seam
+          ctx.fillStyle = '#bae6fd';
+          ctx.fillRect(wx + 1, sTop + 1, w - 2, 2);
+          ctx.fillStyle = '#e0f2fe';
+          ctx.fillRect(wx + 2, sTop + 1, w - 6, 1);
+          ctx.fillStyle = '#082f49';
+          ctx.fillRect(wx + 1, sBot - 2, w - 2, 1);
+
+          // 6. Heavy metallic-frost anchor caps on top & bottom walls
+          if (isCap) {
+            ctx.fillStyle = '#0f172a';
+            const capY = s === 0 ? sTop : sBot - 3;
+            ctx.fillRect(wx, capY, w, 3);
+            ctx.fillStyle = '#64748b';
+            ctx.fillRect(wx + 1, capY + 1, w - 2, 1);
+            ctx.fillStyle = '#e0f2fe';
+            ctx.fillRect(wx + 2, capY + 1, 2, 1);
+            ctx.fillRect(wx + w - 4, capY + 1, 2, 1);
+          }
+
+          // 7. Gleaming razor inner crystalline edge + animated specular sweep
+          ctx.fillStyle = urgent && Math.floor(iw.pulseTime * 22) % 2 === 0 ? '#ffffff' : '#e0f2fe';
+          ctx.fillRect(innerEdge, sTop + 1, 1, sh - 2);
+          ctx.fillStyle = '#7dd3fc';
+          ctx.fillRect(innerEdge + (iw.side === 'left' ? -1 : 1), sTop + 2, 1, sh - 4);
+          if (sheenY >= sTop && sheenY <= sBot - 4) {
+            ctx.fillStyle = '#ffffff';
+            ctx.fillRect(wx + 2, sheenY, w - 4, 1);
+            ctx.fillStyle = 'rgba(255,255,255,0.5)';
+            ctx.fillRect(wx + 1, sheenY + 1, w - 2, 2);
+          }
+
+          // 8. Dark outer trailing rim
+          ctx.fillStyle = '#041626';
+          ctx.fillRect(outerEdge, sTop, 1, sh);
+
+          // 9. Prominent tapered glacial spikes jutting inward perpendicular to the vertical wall
+          const spikeConfigs = flip
+            ? [
+                { oy: 5, len: 5, half: 3 },
+                { oy: sh - 9, len: 3, half: 2 },
+              ]
+            : [
+                { oy: 9, len: 3, half: 2 },
+                { oy: sh - 7, len: 6, half: 3 },
+              ];
+          const baseSpikeX = iw.side === 'left' ? wx + w : wx - 1;
+          for (const sp of spikeConfigs) {
+            const sy = sTop + sp.oy;
+            const tipX = baseSpikeX + dir * sp.len;
+            ctx.fillStyle = '#062036';
+            for (let dx = 0; dx <= sp.len; dx++) {
+              const t = dx / Math.max(1, sp.len);
+              const halfSpan = Math.max(0, Math.round(sp.half * (1 - t)));
+              ctx.fillRect(baseSpikeX + dir * dx, sy - halfSpan, 1, halfSpan * 2 + 1);
+            }
+            for (let dx = 0; dx < sp.len; dx++) {
+              const t = dx / Math.max(1, sp.len);
+              const halfSpan = Math.max(0, Math.round((sp.half - 1) * (1 - t)));
+              ctx.fillStyle = '#0284c7';
+              ctx.fillRect(baseSpikeX + dir * dx, sy - halfSpan, 1, halfSpan * 2 + 1);
+              ctx.fillStyle = '#bae6fd';
+              ctx.fillRect(baseSpikeX + dir * dx, sy - halfSpan, 1, 1);
+            }
+            ctx.fillStyle = urgent ? '#ffffff' : '#e0f2fe';
+            ctx.fillRect(tipX, sy, 1, 1);
+          }
+        }
+      }
+    }
+    ctx.restore();
   }
 
   renderOverlay(ctx: CanvasRenderingContext2D, lowHpActive = false, time = 0): void {

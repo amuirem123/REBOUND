@@ -1,4 +1,5 @@
 import {
+  ARENA_MARGIN_X,
   FightResult,
   GAME_HEIGHT,
   GAME_WIDTH,
@@ -8,7 +9,12 @@ import {
 import { getSpriteBank, SpriteBank } from './sprites';
 import { InputState, Player, PLAYER_BALANCE } from './player';
 import { ProjectileManager } from './projectile';
-import { EffectsManager, isPointBehindPillar } from './effects';
+import {
+  EffectsManager,
+  getIceWallSegmentBounds,
+  ICE_WALL_SEGMENTS,
+  isPointBehindPillar,
+} from './effects';
 import { Boss } from './boss';
 import { TutorialSession } from './tutorial';
 import { circleCircleHit, pointSegmentDistSq } from './collision';
@@ -428,6 +434,8 @@ export class GameEngine {
       simDt = dt * 0.24;
     }
 
+    const prevPlayerX = this.player.x;
+    const prevPlayerY = this.player.y;
     this.player.update(
       simDt,
       this.boss.isDead ? { ...this.input, shooting: false } : this.input,
@@ -493,7 +501,7 @@ export class GameEngine {
       }
     }
 
-    this.resolveCollisions();
+    this.resolveCollisions(prevPlayerX, prevPlayerY);
     const fxEvents = this.effects.update(simDt);
     if (fxEvents.iceLanded > 0) {
       soundEngine.playIcePillarLand();
@@ -502,6 +510,24 @@ export class GameEngine {
     if (fxEvents.iceShattered > 0) {
       soundEngine.playIcePillarShatter();
       this.effects.addShake(2.8, 0.16, this.options.screenShake);
+    }
+    if (fxEvents.iceWallErupted) {
+      soundEngine.playPillarErupt();
+      this.effects.addShake(2.6, 0.18, this.options.screenShake);
+    }
+    if (fxEvents.iceWallSlammed) {
+      soundEngine.playIcePillarShatter();
+      this.effects.addShake(4.0, 0.28, this.options.screenShake);
+      if (Math.abs(this.player.x - GAME_WIDTH * 0.5) <= 18) {
+        if (this.player.isDashing) {
+          this.player.onDashEvade(this.effects);
+        } else if (!this.player.isInvulnerable) {
+          if (this.player.takeDamage(this.effects, this.options.screenShake)) {
+            this.hitsTaken++;
+            this.combo = 0;
+          }
+        }
+      }
     }
     if (fxEvents.blackHoleSwallowed) {
       this.boss.completeBlackHoleExecution(
@@ -557,7 +583,7 @@ export class GameEngine {
     }
   }
 
-  private resolveCollisions(): void {
+  private resolveCollisions(prevPlayerX: number, prevPlayerY: number): void {
     // 1. Bullet collisions (O(N) reverse index loop, zero snapshot allocation)
     const bullets = this.projectiles.bullets;
     for (let i = bullets.length - 1; i >= 0; i--) {
@@ -635,6 +661,66 @@ export class GameEngine {
             );
             break;
           }
+          continue;
+        }
+
+        // Check player/reflected bullets hitting Frost Witch closing Ice Walls
+        let consumedByWall = false;
+        if (this.effects.iceWalls.length > 0) {
+          for (const iw of this.effects.iceWalls) {
+            if (iw.state !== 'closing') continue;
+            const halfW = iw.width * 0.5;
+            if (b.x + b.radius >= iw.x - halfW && b.x - b.radius <= iw.x + halfW) {
+              if (b.y >= iw.yTop && b.y <= iw.yBottom) {
+                const [weakTop, weakBot] = getIceWallSegmentBounds(
+                  iw.yTop,
+                  iw.yBottom,
+                  iw.weakIndex
+                );
+                const hitsWeak = b.y >= weakTop && b.y <= weakBot;
+                if (hitsWeak && iw.weakBroken) {
+                  // Broken gap lets bullets pass straight through
+                  continue;
+                }
+                bullets.splice(i, 1);
+                consumedByWall = true;
+                if (hitsWeak) {
+                  iw.weakHp = Math.max(0, iw.weakHp - 1);
+                  iw.weakFlashTimer = 0.09;
+                  this.effects.spawnParticles(
+                    b.x,
+                    b.y,
+                    6,
+                    iw.weakHp <= 1 ? '#fef08a' : '#bae6fd',
+                    18,
+                    64,
+                    0.24,
+                    2
+                  );
+                  if (iw.weakHp <= 0) {
+                    iw.weakBroken = true;
+                    const midY = (weakTop + weakBot) * 0.5;
+                    soundEngine.playIcePillarShatter();
+                    this.effects.spawnShockwave(iw.x, midY, 28, '#fef08a', 0.26, 2);
+                    this.effects.spawnShockwave(iw.x, midY, 18, '#e0f2fe', 0.22, 1.5);
+                    this.effects.spawnStarFlash(iw.x, midY, 10, '#ffffff', 0.22);
+                    this.effects.spawnParticles(iw.x, midY, 18, '#e0f2fe', 36, 110, 0.36, 2);
+                    this.effects.spawnParticles(iw.x, midY, 10, '#fde047', 24, 82, 0.3, 1);
+                    this.effects.addShake(2.4, 0.14, this.options.screenShake);
+                    this.effects.spawnText(iw.x, midY - 12, 'BREAK!', '#fef08a');
+                  } else {
+                    soundEngine.playBulletImpact();
+                  }
+                } else {
+                  soundEngine.playBulletImpact();
+                  this.effects.spawnParticles(b.x, b.y, 3, '#7dd3fc', 12, 38, 0.18, 1);
+                }
+                break;
+              }
+            }
+          }
+        }
+        if (consumedByWall) {
           continue;
         }
 
@@ -804,6 +890,58 @@ export class GameEngine {
           this.player.y = ip.y + ny * minDist;
         }
       }
+    }
+
+    // 1d. Frost Witch closing Ice Wall swept solid collision (blocks walking & dashing except broken weak gap)
+    if (this.effects.iceWalls.length > 0) {
+      const pr = PLAYER_BALANCE.hitboxRadius;
+      const isWallSolidAtY = (
+        iw: (typeof this.effects.iceWalls)[number],
+        y: number
+      ): boolean => {
+        for (let s = 0; s < ICE_WALL_SEGMENTS; s++) {
+          if (s === iw.weakIndex && iw.weakBroken) continue;
+          const [sTop, sBot] = getIceWallSegmentBounds(iw.yTop, iw.yBottom, s);
+          const trimTop = iw.weakBroken && s === iw.weakIndex + 1 ? 2 : 0;
+          const trimBot = iw.weakBroken && s === iw.weakIndex - 1 ? 2 : 0;
+          if (y >= sTop + trimTop && y <= sBot - trimBot) {
+            return true;
+          }
+        }
+        return false;
+      };
+
+      for (const iw of this.effects.iceWalls) {
+        if (iw.state !== 'closing') continue;
+        const minDistX = iw.width * 0.5 + pr;
+        const dx = this.player.x - prevPlayerX;
+
+        // Check swept crossing so high-speed dashes can never tunnel through intact ice
+        if (prevPlayerX <= iw.x && this.player.x > iw.x - minDistX) {
+          const t = dx > 0.001 ? Math.max(0, Math.min(1, (iw.x - prevPlayerX) / dx)) : 1;
+          const checkY = prevPlayerY + (this.player.y - prevPlayerY) * t;
+          if (
+            isWallSolidAtY(iw, checkY) ||
+            (Math.abs(this.player.x - iw.x) < minDistX && isWallSolidAtY(iw, this.player.y))
+          ) {
+            this.player.x = iw.x - minDistX;
+          }
+        } else if (prevPlayerX >= iw.x && this.player.x < iw.x + minDistX) {
+          const t = dx < -0.001 ? Math.max(0, Math.min(1, (iw.x - prevPlayerX) / dx)) : 1;
+          const checkY = prevPlayerY + (this.player.y - prevPlayerY) * t;
+          if (
+            isWallSolidAtY(iw, checkY) ||
+            (Math.abs(this.player.x - iw.x) < minDistX && isWallSolidAtY(iw, this.player.y))
+          ) {
+            this.player.x = iw.x + minDistX;
+          }
+        }
+      }
+      const wallPad = pr + 4;
+      this.player.x = Math.max(
+        ARENA_MARGIN_X + wallPad,
+        Math.min(GAME_WIDTH - ARENA_MARGIN_X - wallPad, this.player.x)
+      );
     }
 
     // 2. Boss body contact (during dash or direct touch; skipped while boss is airborne)
@@ -1114,6 +1252,9 @@ export class GameEngine {
       }
       this.boss.render(ctx, this.sprites, this.totalTime, introProgress);
     }
+
+    // 3b. Closing Ice Walls (drawn above floor/boss edges, below player/sparks)
+    this.effects.renderIceWalls(ctx);
 
     // 4. Player
     this.player.render(ctx, this.sprites, this.input);

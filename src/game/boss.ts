@@ -328,6 +328,10 @@ export class Boss {
           effects.spawnParticles(ip.x, ip.y, 10, '#bae6fd', 15, 55, 0.3, 2);
         }
         effects.icePillars.length = 0;
+        for (const iw of effects.iceWalls) {
+          effects.spawnParticles(iw.x, (iw.yTop + iw.yBottom) * 0.5, 14, '#bae6fd', 24, 85, 0.32, 2);
+        }
+        effects.iceWalls.length = 0;
         effects.voidRifts.length = 0;
         effects.prismNodes.length = 0;
         effects.frostBlossoms.length = 0;
@@ -415,6 +419,7 @@ export class Boss {
     effects.telegraphs.length = 0;
     effects.pillars.length = 0;
     effects.icePillars.length = 0;
+    effects.iceWalls.length = 0;
     effects.magneticField = null;
     effects.voidRifts.length = 0;
     effects.blackHole = null;
@@ -528,7 +533,7 @@ export class Boss {
     effects.blackHole.swallowTargetX = this.x;
     effects.blackHole.swallowTargetY = this.y + 8;
 
-    soundEngine.playUltimateRelease();
+    soundEngine.playBlackHoleSwallow();
     effects.addShake(4.2, 1.1, shakeEnabled);
     effects.addScreenFlash('#e879f9', 0.32);
     effects.spawnShockwave(effects.blackHole.x, effects.blackHole.y, 110, '#67e8f9', 0.5, 3);
@@ -588,6 +593,7 @@ export class Boss {
       }
       effects.telegraphs.length = 0;
       effects.icePillars.length = 0;
+      effects.iceWalls.length = 0;
       effects.magneticField = null;
       effects.voidRifts.length = 0;
       effects.prismNodes.length = 0;
@@ -842,7 +848,7 @@ export class Boss {
       // Pillar eruption sound & shake when rising starts
       this.schedule(0.72, () => {
         if (this.isDead) return;
-        soundEngine.playBossStagger();
+        soundEngine.playPillarErupt();
         effects.addShake(3.4, 0.24, this.shakeEnabled);
       });
 
@@ -1268,18 +1274,28 @@ export class Boss {
         effects.spawnParticles(this.x, this.y, 1, this.config.accentColor, 8, 28, 0.22, 2);
       }
     } else if (this.windupLockTimer <= 0) {
-      this.updateMovement(dt * speedFactor, playerX, playerY);
+      this.updateMovement(dt * speedFactor, playerX, playerY, effects.iceWalls.length > 0);
     }
 
     // Pattern scheduler (brisker cadence across phases for tighter combat pressure)
     const paceMult = this.phase >= 3 ? 1.22 : this.phase >= 2 ? 1.15 : 1.08;
     this.aiTimer -= dt * paceMult * (this.isSlowed ? 0.72 : 1.0);
-    if (this.aiTimer <= 0 && this.dashTimer <= 0 && this.windupLockTimer <= 0) {
+    if (
+      this.aiTimer <= 0 &&
+      this.dashTimer <= 0 &&
+      this.windupLockTimer <= 0 &&
+      effects.iceWalls.length === 0
+    ) {
       this.executeNextPattern(playerX, playerY, projectiles, effects);
     }
   }
 
-  private updateMovement(dt: number, playerX: number, playerY: number): void {
+  private updateMovement(
+    dt: number,
+    playerX: number,
+    playerY: number,
+    holdUpperCenter = false
+  ): void {
     const cx = GAME_WIDTH / 2;
     const cy = 92;
 
@@ -1296,9 +1312,9 @@ export class Boss {
       this.x += (dirX * radialPush - dirY * strafe) * dt;
       this.y += (dirY * radialPush + dirX * strafe) * dt;
     } else if (this.config.id === 1) {
-      // Frost Witch glides in wide upper arcs
-      const tx = cx + Math.sin(this.moveTime * 0.9) * 125;
-      const ty = 78 + Math.cos(this.moveTime * 1.3) * 24;
+      // Frost Witch glides in wide upper arcs (hovers center-top while closing ice walls advance)
+      const tx = holdUpperCenter ? cx : cx + Math.sin(this.moveTime * 0.9) * 125;
+      const ty = holdUpperCenter ? 64 : 78 + Math.cos(this.moveTime * 1.3) * 24;
       this.x += (tx - this.x) * 2.2 * dt;
       this.y += (ty - this.y) * 2.2 * dt;
     } else if (this.config.id === 2) {
@@ -1369,7 +1385,8 @@ export class Boss {
       }
       this.runWardenPattern(this.pickRandomSlot(5), playerX, playerY, projectiles, effects);
     } else if (id === 1) {
-      this.runWitchPattern(this.pickRandomSlot(5), playerX, playerY, projectiles, effects);
+      const witchSlots = this.phase >= 2 && effects.iceWalls.length === 0 ? 6 : 5;
+      this.runWitchPattern(this.pickRandomSlot(witchSlots), playerX, playerY, projectiles, effects);
     } else if (id === 2) {
       if (this.phase >= 2 && this.magneticFieldCooldown <= 0 && !effects.magneticField) {
         this.startWatcherMagneticFieldSequence(effects, projectiles, false);
@@ -1769,7 +1786,7 @@ export class Boss {
         }
       });
       this.aiTimer = 2.05;
-    } else {
+    } else if (slot === 4) {
       // Snowflake Blossom (눈꽃 개화): floating crystals that rotate & burst into 6 reflectable ice shards
       this.startFireCharge(0.2);
       const count = p2 ? 3 : 2;
@@ -1834,12 +1851,125 @@ export class Boss {
             });
           }
           if (isPrimarySound) {
-            soundEngine.playIcePillarShatter();
+            soundEngine.playSnowflakeBloom();
           }
         });
       }
       soundEngine.playEnemyFire();
       this.aiTimer = p2 ? 2.0 : 2.15;
+    } else if (slot === 5) {
+      // Phase 2 Closing Ice Walls (압박하는 빙벽): full-height walls close from both sides
+      // Each wall has 1 glowing cracked weak block (5 hits to shatter) + light bullet pressure
+      const wallWidth = 14;
+      const halfW = wallWidth * 0.5;
+      const yTop = ARENA_MARGIN_TOP;
+      const yBottom = GAME_HEIGHT - ARENA_MARGIN_BOTTOM;
+      const leftStart = ARENA_MARGIN_X + halfW;
+      const rightStart = GAME_WIDTH - ARENA_MARGIN_X - halfW;
+      const centerX = GAME_WIDTH * 0.5;
+      const leftWeak = 2 + Math.floor(Math.random() * 4); // segments 2..5
+      let rightWeak = 2 + Math.floor(Math.random() * 4);
+      if (rightWeak === leftWeak) {
+        rightWeak = 2 + ((leftWeak - 2 + 1 + Math.floor(Math.random() * 3)) % 4);
+      }
+
+      effects.iceWalls.push(
+        {
+          side: 'left',
+          x: leftStart,
+          startX: leftStart,
+          targetX: centerX - halfW,
+          width: wallWidth,
+          yTop,
+          yBottom,
+          state: 'telegraph',
+          timer: 0.75,
+          duration: 0.75,
+          weakIndex: leftWeak,
+          weakHp: 5,
+          weakMaxHp: 5,
+          weakBroken: false,
+          weakFlashTimer: 0,
+          pulseTime: 0,
+        },
+        {
+          side: 'right',
+          x: rightStart,
+          startX: rightStart,
+          targetX: centerX + halfW,
+          width: wallWidth,
+          yTop,
+          yBottom,
+          state: 'telegraph',
+          timer: 0.75,
+          duration: 0.75,
+          weakIndex: rightWeak,
+          weakHp: 5,
+          weakMaxHp: 5,
+          weakBroken: false,
+          weakFlashTimer: 0,
+          pulseTime: 0.6,
+        }
+      );
+
+      this.startFireCharge(0.32);
+      soundEngine.playSnowflakeBloom();
+
+      // Light fair reflectable ice-shard volleys while the walls close in
+      this.schedule(1.45, () => {
+        if (this.isDead || this.isGroggy || effects.iceWalls.length === 0) return;
+        const base = Math.atan2(playerY - this.y, playerX - this.x);
+        for (let k = -1; k <= 1; k++) {
+          const a = base + k * 0.28;
+          projectiles.spawn({
+            x: this.x,
+            y: this.y,
+            vx: Math.cos(a) * 90,
+            vy: Math.sin(a) * 90,
+            owner: 'enemy',
+            element: 'ice',
+            reflectable: true,
+          });
+        }
+        soundEngine.playEnemyFire();
+      });
+
+      this.schedule(2.75, () => {
+        if (this.isDead || this.isGroggy || effects.iceWalls.length === 0) return;
+        for (let k = 0; k < 5; k++) {
+          const a = Math.PI * 0.26 + (k / 4) * (Math.PI * 0.48);
+          projectiles.spawn({
+            x: this.x,
+            y: this.y,
+            vx: Math.cos(a) * 86,
+            vy: Math.sin(a) * 86,
+            owner: 'enemy',
+            element: 'ice',
+            reflectable: true,
+          });
+        }
+        soundEngine.playEnemyFire();
+      });
+
+      this.schedule(4.05, () => {
+        if (this.isDead || this.isGroggy || effects.iceWalls.length === 0) return;
+        const base = Math.PI * 0.5;
+        for (let k = -1; k <= 1; k++) {
+          const a = base + k * 0.3;
+          projectiles.spawn({
+            x: this.x,
+            y: this.y,
+            vx: Math.cos(a) * 94,
+            vy: Math.sin(a) * 94,
+            owner: 'enemy',
+            element: 'ice',
+            reflectable: true,
+          });
+        }
+        soundEngine.playEnemyFire();
+      });
+
+      this.aiTimer = 6.2;
     }
   }
 
@@ -2497,7 +2627,7 @@ export class Boss {
       effects.spawnShockwave(cx, cy, 56, '#67e8f9', 0.36, 1.5);
       effects.spawnParticles(cx, cy, 18, '#67e8f9', 25, 95, 0.35, 2);
       effects.addShake(3.0, 0.18, this.shakeEnabled);
-      soundEngine.playMirrorTransition();
+      soundEngine.playMirrorPortal();
 
       const pillarPositions: Array<[number, number]> = [
         [162, 88],
@@ -2521,7 +2651,7 @@ export class Boss {
 
       this.schedule(0.62, () => {
         if (this.isDead || this.isGroggy) return;
-        soundEngine.playBossStagger();
+        soundEngine.playPillarErupt();
         effects.addShake(3.2, 0.22, this.shakeEnabled);
       });
 
@@ -2590,7 +2720,7 @@ export class Boss {
     effects.spawnShockwave(this.x, this.y, 32, '#38bdf8', 0.25, 1.5);
     effects.spawnMirrorCrack(this.x, Math.max(30, this.y - 22), 6, 44, 0.65, false);
     effects.spawnStarFlash(this.x, Math.max(30, this.y - 22), 14, '#e0f2fe', 0.26);
-    soundEngine.playMirrorTransition();
+    soundEngine.playMirrorPortal();
 
     const count = 5;
     const chosen: Array<[number, number]> = [];
@@ -2661,7 +2791,7 @@ export class Boss {
     effects.spawnShockwave(this.x, this.y, 44, '#67e8f9', 0.3, 2);
     effects.spawnMirrorCrack(this.x, Math.max(30, this.y - 22), 6, 44, 0.65, false);
     effects.spawnStarFlash(this.x, Math.max(30, this.y - 22), 14, '#e0f2fe', 0.26);
-    soundEngine.playMirrorTransition();
+    soundEngine.playMirrorPortal();
     effects.magneticField = {
       x: cx,
       y: cy,
@@ -2802,6 +2932,7 @@ export class Boss {
     effects.hazards.length = 0;
     effects.pillars.length = 0;
     effects.icePillars.length = 0;
+    effects.iceWalls.length = 0;
     effects.magneticField = null;
     effects.prismNodes.length = 0;
     effects.frostBlossoms.length = 0;
@@ -2818,7 +2949,7 @@ export class Boss {
     effects.addScreenFlash('#e0f2fe', 0.44);
     effects.addShake(4.0, 0.32, shakeEnabled);
     effects.spawnShockwave(this.x, this.y, 112, '#67e8f9', 0.48, 3);
-    soundEngine.playMirrorTransition();
+    soundEngine.playMirrorShatter();
     soundEngine.setBgmPhase(3);
   }
 
@@ -2866,7 +2997,7 @@ export class Boss {
     effects.addScreenFlash('#ffffff', 0.65);
     effects.addShake(5.5, 0.55, shakeEnabled);
     effects.spawnText(this.x, this.y - 24, 'CROWN SHATTERED!', '#fde047');
-    soundEngine.playMirrorTransition();
+    soundEngine.playMirrorShatter();
     this.triggerDeath(projectiles, effects, shakeEnabled);
   }
 

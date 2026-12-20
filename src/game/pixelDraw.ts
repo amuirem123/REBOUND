@@ -106,8 +106,25 @@ export function drawPixelCircle(
 
   const rings = Math.max(1, Math.round(thickness));
   const period = dashOn + dashOff;
-  const phase = Math.floor(phaseOffset);
 
+  // Fast GPU path for medium/large rings (avoids thousands of 1x1 rects inside one Canvas2D path)
+  if (ir >= 36) {
+    ctx.beginPath();
+    ctx.arc(ix + 0.5, iy + 0.5, ir, 0, Math.PI * 2);
+    ctx.strokeStyle = ctx.fillStyle;
+    ctx.lineWidth = rings;
+    if (period > 0) {
+      ctx.setLineDash([dashOn, dashOff]);
+      ctx.lineDashOffset = -Math.floor(phaseOffset);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    } else {
+      ctx.stroke();
+    }
+    return;
+  }
+
+  const phase = Math.floor(phaseOffset);
   ctx.beginPath();
   if (period > 0) {
     for (let t = 0; t < rings; t++) {
@@ -145,6 +162,13 @@ export function fillPixelCircle(
   const iy = Math.round(cy);
   const ir = Math.round(radius);
   if (ir <= 0) return;
+
+  if (ir >= 24) {
+    ctx.beginPath();
+    ctx.arc(ix + 0.5, iy + 0.5, ir, 0, Math.PI * 2);
+    ctx.fill();
+    return;
+  }
 
   const rSq = ir * ir;
   ctx.beginPath();

@@ -2105,6 +2105,53 @@ function drawWallCrystalCluster(
   }
 }
 
+function drawSideWallCrystalCluster(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  dirX: 1 | -1,
+  scale = 1
+): void {
+  const s = scale;
+  const spikes = [
+    { oy: -4 * s, len: 7 * s, w: 3 },
+    { oy: 0, len: 11 * s, w: 4 },
+    { oy: 4 * s, len: 6 * s, w: 3 },
+  ];
+  for (const sp of spikes) {
+    const tipX = Math.round(x + dirX * sp.len);
+    const baseT = Math.round(y + sp.oy - sp.w);
+    const baseB = Math.round(y + sp.oy + sp.w);
+    const tipY = Math.round(y + sp.oy);
+    ctx.fillStyle = '#082f49';
+    drawPixelPolygon(
+      ctx,
+      [
+        [x, baseT],
+        [tipX, tipY],
+        [x, baseB],
+      ],
+      true,
+      1
+    );
+    // Fill crystal interior extending perpendicular from the vertical wall
+    const steps = Math.max(2, Math.abs(tipX - x));
+    for (let i = 0; i < steps; i++) {
+      const t = i / steps;
+      const px = Math.round(x + dirX * i);
+      const ty = Math.round(baseT + (tipY - baseT) * t);
+      const by = Math.round(baseB + (tipY - baseB) * t);
+      const span = Math.max(1, by - ty);
+      ctx.fillStyle = '#0284c7';
+      ctx.fillRect(px, ty, 1, span);
+      ctx.fillStyle = '#7dd3fc';
+      ctx.fillRect(px, ty, 1, Math.max(1, Math.floor(span * 0.45)));
+    }
+    ctx.fillStyle = '#e0f2fe';
+    ctx.fillRect(tipX, tipY, 1, 1);
+  }
+}
+
 function drawVoidRift(
   ctx: CanvasRenderingContext2D,
   points: Array<[number, number]>
@@ -2554,13 +2601,13 @@ function buildArenaBackground(stageId: number): HTMLCanvasElement {
     ctx.fillRect(55, 10, 1, 2);
     ctx.fillRect(414, 14, 1, 2);
   } else if (stageId === 1) {
-    // Crystalline ice shards protruding from walls
+    // Crystalline ice shards protruding perpendicular from top & side walls
     drawWallCrystalCluster(ctx, 36, 28, 1, 1);
     drawWallCrystalCluster(ctx, 118, 28, 1, 1);
     drawWallCrystalCluster(ctx, 360, 28, 1, 1);
     drawWallCrystalCluster(ctx, 444, 28, 1, 1);
-    drawWallCrystalCluster(ctx, 22, 112, 1, 1);
-    drawWallCrystalCluster(ctx, 456, 168, -1, 1);
+    drawSideWallCrystalCluster(ctx, 22, 112, 1, 1);
+    drawSideWallCrystalCluster(ctx, 458, 168, -1, 1);
   } else if (stageId === 2) {
     // Eldritch void eye runes etched onto pillars
     for (const px of [91, 240, 389]) {
